@@ -4,7 +4,7 @@ import { createGraphSession, type GraphRole, type GraphSession } from '../graph/
 import type { AppPlatform } from '../ports/platform-facts.ts'
 import { createTestXArchiveService } from '../testing/capture.ts'
 import { createTestClockService } from '../testing/clock.ts'
-import { createNodeTestDatabaseService, seedNotes, type TestNote } from '../testing/database.ts'
+import { createTestDatabaseService, seedNotes, type TestNote } from '../testing/database.ts'
 import { createTestFileChangeService } from '../testing/file-change.ts'
 import { createTestNoteFileService } from '../testing/graph.ts'
 import { createTestIndexLifecycleService } from '../testing/index-lifecycle.ts'
@@ -20,12 +20,14 @@ import { createTestActivityPort } from '../testing/shell.ts'
 import {
   createIndexLifecycleService,
   type IndexAppliedEvent,
+  type IndexFileProgress,
   type IndexLifecycleProgress,
   type IndexReconciledEvent,
 } from './index-lifecycle-service.ts'
 import { createIndexQueryService } from './index-query-service.ts'
 import { PROJECTION_VERSION } from './indexed-note.ts'
 import { PROJECTION_VERSION_KEY } from './indexer.ts'
+import { sleep, noop, returnFalse } from '@ocavue/utils'
 
 const databases: { close(): void }[] = []
 
@@ -78,7 +80,7 @@ function setup(options?: {
   role?: GraphRole
   hidden?: boolean
 }) {
-  const database = createNodeTestDatabaseService()
+  const database = createTestDatabaseService()
   databases.push(database)
   seedNotes(database, options?.indexed ?? [])
   const steps: string[] = []
@@ -144,7 +146,7 @@ function setup(options?: {
     logger,
     progress: operations,
     graphSession: {
-      getState: () => graph,
+      get: () => graph,
       subscribe: (listener) => {
         graphListeners.add(listener)
         return () => {
@@ -160,11 +162,11 @@ function setup(options?: {
   const applied: IndexAppliedEvent[] = []
   const reconciled: IndexReconciledEvent[] = []
   const moved: Array<[string, string]> = []
-  const fileProgress: Array<[number, number, number]> = []
+  const fileProgress: Array<IndexFileProgress | null> = []
   const stalePlaceholders: string[][] = []
   const order: string[] = []
-  index.onProgress((stage) => {
-    progress.push(stage)
+  index.progress.subscribe(() => {
+    progress.push(index.progress.get())
   })
   index.onApplied((event) => {
     applied.push(event)
@@ -177,8 +179,8 @@ function setup(options?: {
   index.onMoved((from, to) => {
     moved.push([from, to])
   })
-  index.onFileProgress((done, total, worked) => {
-    fileProgress.push([done, total, worked])
+  index.fileProgress.subscribe(() => {
+    fileProgress.push(index.fileProgress.get())
   })
   index.onStalePlaceholders((paths) => {
     stalePlaceholders.push([...paths])
@@ -242,11 +244,38 @@ describe('createIndexLifecycleService', () => {
   })
 
   it('open() returns null and logs the failure (editing is never blocked)', async () => {
-    const { index, logger } = setup({
+    const { index, logger, operations } = setup({
       failStore: (call) => (call.method === 'open' ? new Error('boom') : undefined),
     })
     expect(await index.open()).toBeNull()
     expect(logger.getErrors()).toEqual([{ message: 'index open failed:', cause: 'boom' }])
+    expect(operations.snapshot()).toEqual([])
+  })
+
+  it('open() shows a lasting notice when a newer app owns the index', async () => {
+    let tooNew = true
+    const { index, operations } = setup({
+      failStore: (call) => {
+        return call.method === 'open' && tooNew ? new AppError('indexTooNew', 'too new') : undefined
+      },
+    })
+    expect(await index.open()).toBeNull()
+    expect(operations.snapshot()).toEqual([
+      {
+        label: 'Search index unavailable',
+        description: null,
+        progress: null,
+        status: 'failed',
+        persistent: true,
+        action: 'Dismiss',
+        message:
+          'A newer version of Reflect updated this graph. Update Reflect to use search, backlinks, and tasks.',
+      },
+    ])
+
+    tooNew = false
+    await index.open()
+    expect(operations.snapshot()).toEqual([])
   })
 
   it('close() stops the watcher and does not reconcile', async () => {
@@ -531,7 +560,7 @@ describe('createIndexLifecycleService', () => {
     await vi.waitFor(() => expect(held.settles).toHaveLength(2))
     held.settles[1]!()
     // …and nothing further runs once the queue drains.
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await sleep(0)
     expect(passes()).toBe(2)
   })
 
@@ -539,7 +568,7 @@ describe('createIndexLifecycleService', () => {
     const { index, passes } = setup()
     index.refresh(endedSessionAt(5)) // a newer open owns the lifecycle
     await index.settled()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await sleep(0)
     expect(passes()).toBe(0)
   })
 
@@ -596,7 +625,7 @@ describe('createIndexLifecycleService', () => {
     // A batch that arrives while suspended is not applied.
     files.set('notes/a.md', '# A, edited')
     fileChanges.emit({ changes: [{ path: 'notes/a.md', kind: 'upsert' }], source: 'external' })
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await sleep(0)
     expect(store.applied()).toEqual([])
 
     hold = true
@@ -608,7 +637,7 @@ describe('createIndexLifecycleService', () => {
     settles[0]!()
     await vi.waitFor(() => expect(settles).toHaveLength(2))
     settles[1]!()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await sleep(0)
     // One foreground catch-up plus one coalesced queued rerun, not one pass
     // for every simultaneous resume/iCloud trigger.
     expect(passes()).toBe(3)
@@ -662,30 +691,26 @@ describe('file progress', () => {
 
   it('publishes the running pass and clears once it goes live', async () => {
     const { index, fileProgress } = setupLargePass()
-    const seen: Array<ReturnType<typeof index.fileProgress>> = []
-    const unsubscribe = index.subscribeFileProgress(() => {
-      seen.push(index.fileProgress())
+    expect(index.fileProgress.get()).toBeNull()
+    const atLive: Array<ReturnType<typeof index.fileProgress.get>> = []
+    index.progress.subscribe(() => {
+      if (index.progress.get() === 'live') {
+        atLive.push(index.fileProgress.get())
+      }
     })
-    expect(index.fileProgress()).toBeNull()
 
     index.sync(sessionAt(5))
     await index.settled()
 
     expect(fileProgress).toEqual([
-      [16, 32, 15],
-      [32, 32, 31],
-      [32, 32, 32],
-    ])
-    expect(seen).toEqual([
       { done: 16, total: 32, worked: 15 },
       { done: 32, total: 32, worked: 31 },
       { done: 32, total: 32, worked: 32 },
       null, // the pass went live: the pill clears
     ])
-
-    unsubscribe()
+    expect(atLive).toEqual([null])
     index.suspend()
-    expect(seen).toHaveLength(4) // already clear, and no longer listening
+    expect(fileProgress).toHaveLength(4) // already clear: no notification
   })
 
   it('stops reporting file progress once the pass is superseded', async () => {
@@ -700,21 +725,21 @@ describe('file progress', () => {
     index.sync(sessionAt(5, opened.signal))
     await index.settled()
 
-    expect(fileProgress).toEqual([[16, 32, 15]])
+    expect(fileProgress).toEqual([{ done: 16, total: 32, worked: 15 }])
   })
 
   it('a test lifecycle seeds file progress for its subscribers', () => {
     const index = createTestIndexLifecycleService()
     const listener = vi.fn()
-    const unsubscribe = index.subscribeFileProgress(listener)
+    const unsubscribe = index.fileProgress.subscribe(listener)
 
     index.setFileProgress({ done: 16, total: 3000, worked: 16 })
     expect(listener).toHaveBeenCalledTimes(1)
-    expect(index.fileProgress()).toEqual({ done: 16, total: 3000, worked: 16 })
+    expect(index.fileProgress.get()).toEqual({ done: 16, total: 3000, worked: 16 })
 
     index.setFileProgress(null)
     expect(listener).toHaveBeenCalledTimes(2)
-    expect(index.fileProgress()).toBeNull()
+    expect(index.fileProgress.get()).toBeNull()
 
     unsubscribe()
     index.setFileProgress({ done: 1, total: 200, worked: 1 })
@@ -820,7 +845,7 @@ describe('rebuildVisibly', () => {
 
     const first = index.rebuildVisibly()
     await vi.waitFor(() => expect(steps).toContain('clear'))
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await sleep(0)
     // The wipe and the re-index are done, the follower (a re-embed) is not:
     // a second request still joins the same pass.
     expect(index.rebuildVisibly()).toBe(first)
@@ -880,7 +905,7 @@ describe('rebuildVisibly', () => {
   it('a test lifecycle records the requested generations', async () => {
     const session = sessionAt(7)
     const index = createTestIndexLifecycleService({
-      graphSession: { getState: () => ({ session }), subscribe: () => () => {} },
+      graphSession: { get: () => ({ session }), subscribe: () => noop },
     })
     await index.rebuildVisibly()
     expect(index.rebuilds()).toEqual([7])
@@ -926,7 +951,7 @@ describe('applyChanges', () => {
       [{ path: 'notes/pulled.md', kind: 'upsert', modifiedMs: 5 }],
       4,
       FILE_GENERATION,
-      () => false,
+      returnFalse,
     )
 
     expect(mutations).toBe(0)

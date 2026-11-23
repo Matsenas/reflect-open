@@ -7,12 +7,14 @@
 //! consumers build with `default-features = false` and get just the constants.
 //!
 //! `rusqlite_migration` tracks the applied version in SQLite's `user_version`
-//! pragma. Append a new `M::up(include_str!(...))` (never edit a shipped one)
+//! pragma. Append a new `up(include_str!(...))` (never edit a shipped one)
 //! as later plans add tables — and bump [`LATEST_SCHEMA_VERSION`] with it.
+//! Then decide [`MIN_COMPATIBLE_SCHEMA_VERSION`].
 //!
 //! Almost every table is a rebuildable projection of the markdown — except
-//! the `chat_*` tables (0008), which hold durable chat history. Wipe-style
-//! migrations (0004, 0006) and `index_clear` must never touch them.
+//! the `chat_*` tables (0008) and `note_visits` (0024), which hold durable
+//! data. Wipe-style migrations (0004, 0006) and `index_clear` must never touch
+//! them.
 
 /// Directory inside a graph that holds the index (and marks a dir as a graph).
 pub const REFLECT_DIR: &str = ".reflect";
@@ -23,51 +25,123 @@ pub const INDEX_FILE: &str = "index.sqlite";
 /// `user_version` after every migration has run. Read-only consumers compare
 /// this against `PRAGMA user_version` to detect an index written by a newer
 /// (or older) app than they were built for.
-pub const LATEST_SCHEMA_VERSION: usize = 23;
+pub const LATEST_SCHEMA_VERSION: usize = 24;
+
+/// The oldest schema version whose app can still use an index at
+/// [`LATEST_SCHEMA_VERSION`]. Reflect and Reflect Beta share one index; an older
+/// app uses a newer one unchanged when this allows it.
+///
+/// Keep it for an additive migration: new tables, indexes, or columns that an
+/// older app's inserts can omit. Set it to the new version for anything else.
+/// Data the indexer fills needs a `PROJECTION_VERSION` bump; a new derived
+/// table needs `ON DELETE CASCADE` to `notes(path)`.
+pub const MIN_COMPATIBLE_SCHEMA_VERSION: usize = 23;
+
+/// The `index_meta` key holding [`MIN_COMPATIBLE_SCHEMA_VERSION`].
+const MIN_COMPATIBLE_SCHEMA_KEY: &str = "min_compatible_schema";
 
 /// The `index_meta` key holding the TS-owned projection version (the rows'
 /// derivation version, distinct from the schema version above).
 pub const PROJECTION_VERSION_KEY: &str = "projection_version";
 
+/// Applies the settings that every connection to the index uses.
+pub fn configure_connection(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    use rusqlite::config::DbConfig;
+    // A double-quoted name that is not a column is an error. By default
+    // SQLite reads it as a string, so a wrong column name gives wrong rows.
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DML, false)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DDL, false)?;
+    // SQL cannot write the shadow tables or `sqlite_master`.
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    // The schema of the file cannot call functions with side effects.
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+    Ok(())
+}
+
+/// Reads the index's schema version from `PRAGMA user_version`.
+pub fn read_user_version(conn: &rusqlite::Connection) -> rusqlite::Result<usize> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    // Negative values (never written by migrations) read as 0.
+    Ok(usize::try_from(version).unwrap_or(0))
+}
+
+/// The stamped [`MIN_COMPATIBLE_SCHEMA_VERSION`], or `None` when unstamped.
+fn read_min_compatible_schema(conn: &rusqlite::Connection) -> rusqlite::Result<Option<usize>> {
+    use rusqlite::OptionalExtension;
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM index_meta WHERE key = ?1",
+            [MIN_COMPATIBLE_SCHEMA_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(value.and_then(|value| value.parse().ok()))
+}
+
+/// Whether this app can use the index: it is not newer than
+/// [`LATEST_SCHEMA_VERSION`], or its stamp allows this app.
+pub fn is_compatible_schema(conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    if read_user_version(conn)? <= LATEST_SCHEMA_VERSION {
+        return Ok(true);
+    }
+    let min_compatible = read_min_compatible_schema(conn)?;
+    Ok(min_compatible.is_some_and(|min| min <= LATEST_SCHEMA_VERSION))
+}
+
 #[cfg(feature = "vec")]
 mod schema {
     use std::ffi::{c_char, c_int};
     use std::fmt;
+    #[cfg(not(target_family = "wasm"))]
     use std::path::Path;
     use std::sync::{LazyLock, OnceLock};
 
-    use rusqlite::Connection;
     use rusqlite::ffi::{sqlite3, sqlite3_api_routines};
-    use rusqlite_migration::{M, Migrations};
+    use rusqlite::{Connection, Transaction};
+    use rusqlite_migration::{HookResult, M, MigrationDefinitionError, Migrations};
+
+    const UPSERT_STAMP: &str = "INSERT INTO index_meta(key, value) VALUES (?1, ?2) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value";
+
+    /// A migration that also writes the stamp, so it commits with the new
+    /// `user_version`.
+    fn up(sql: &'static str) -> M<'static> {
+        M::up_with_hook(sql, |tx: &Transaction| -> HookResult {
+            let stamp = crate::MIN_COMPATIBLE_SCHEMA_VERSION.to_string();
+            tx.execute(UPSERT_STAMP, (crate::MIN_COMPATIBLE_SCHEMA_KEY, stamp))?;
+            Ok(())
+        })
+    }
 
     /// Ordered schema migrations, loaded from `migrations/*.sql`.
     static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
         Migrations::new(vec![
-            M::up(include_str!("../migrations/0001_initial.sql")),
-            M::up(include_str!("../migrations/0002_embeddings.sql")),
-            M::up(include_str!("../migrations/0003_cosine_vectors.sql")),
-            M::up(include_str!("../migrations/0004_pinned.sql")),
-            M::up(include_str!("../migrations/0005_note_list_projection.sql")),
-            M::up(include_str!("../migrations/0006_conflicts.sql")),
-            M::up(include_str!("../migrations/0007_note_id_index.sql")),
-            M::up(include_str!("../migrations/0008_chat.sql")),
-            M::up(include_str!("../migrations/0009_gist.sql")),
-            M::up(include_str!("../migrations/0010_tag_search_indexes.sql")),
-            M::up(include_str!("../migrations/0011_tasks.sql")),
-            M::up(include_str!("../migrations/0012_task_due_date.sql")),
-            M::up(include_str!("../migrations/0013_perf_indexes.sql")),
-            M::up(include_str!("../migrations/0014_note_kind.sql")),
-            M::up(include_str!("../migrations/0015_note_kind_invariant.sql")),
-            M::up(include_str!("../migrations/0016_note_emails.sql")),
-            M::up(include_str!("../migrations/0017_task_breadcrumbs.sql")),
-            M::up(include_str!("../migrations/0018_note_key_precedence.sql")),
-            M::up(include_str!("../migrations/0019_note_claims.sql")),
-            M::up(include_str!(
+            up(include_str!("../migrations/0001_initial.sql")),
+            up(include_str!("../migrations/0002_embeddings.sql")),
+            up(include_str!("../migrations/0003_cosine_vectors.sql")),
+            up(include_str!("../migrations/0004_pinned.sql")),
+            up(include_str!("../migrations/0005_note_list_projection.sql")),
+            up(include_str!("../migrations/0006_conflicts.sql")),
+            up(include_str!("../migrations/0007_note_id_index.sql")),
+            up(include_str!("../migrations/0008_chat.sql")),
+            up(include_str!("../migrations/0009_gist.sql")),
+            up(include_str!("../migrations/0010_tag_search_indexes.sql")),
+            up(include_str!("../migrations/0011_tasks.sql")),
+            up(include_str!("../migrations/0012_task_due_date.sql")),
+            up(include_str!("../migrations/0013_perf_indexes.sql")),
+            up(include_str!("../migrations/0014_note_kind.sql")),
+            up(include_str!("../migrations/0015_note_kind_invariant.sql")),
+            up(include_str!("../migrations/0016_note_emails.sql")),
+            up(include_str!("../migrations/0017_task_breadcrumbs.sql")),
+            up(include_str!("../migrations/0018_note_key_precedence.sql")),
+            up(include_str!("../migrations/0019_note_claims.sql")),
+            up(include_str!(
                 "../migrations/0020_backlink_name_fallback.sql"
             )),
-            M::up(include_str!("../migrations/0021_note_has_content.sql")),
-            M::up(include_str!("../migrations/0022_drop_note_text.sql")),
-            M::up(include_str!("../migrations/0023_task_ast_path.sql")),
+            up(include_str!("../migrations/0021_note_has_content.sql")),
+            up(include_str!("../migrations/0022_drop_note_text.sql")),
+            up(include_str!("../migrations/0023_task_ast_path.sql")),
+            up(include_str!("../migrations/0024_note_visits.sql")),
         ])
     });
 
@@ -78,6 +152,7 @@ mod schema {
         Migration(String),
         Io(std::io::Error),
         VecRegistration(String),
+        TooNew { found: usize, supported: usize },
     }
 
     impl fmt::Display for SchemaError {
@@ -87,6 +162,10 @@ mod schema {
                 SchemaError::Migration(message) => write!(formatter, "migration failed: {message}"),
                 SchemaError::Io(err) => write!(formatter, "{err}"),
                 SchemaError::VecRegistration(message) => write!(formatter, "{message}"),
+                SchemaError::TooNew { found, supported } => write!(
+                    formatter,
+                    "index schema {found} is newer than this app supports ({supported})"
+                ),
             }
         }
     }
@@ -125,9 +204,7 @@ mod schema {
                 rusqlite::ffi::sqlite3_auto_extension(Some(std::mem::transmute::<
                     *const (),
                     AutoExtensionFn,
-                >(
-                    sqlite_vec::sqlite3_vec_init as *const (),
-                )))
+                >(vec_init())))
             };
             if rc == rusqlite::ffi::SQLITE_OK {
                 Ok(())
@@ -140,17 +217,46 @@ mod schema {
         result.clone().map_err(SchemaError::VecRegistration)
     }
 
-    /// Opens an in-memory connection with sqlite-vec available (used by tests).
-    pub fn open_in_memory() -> Result<Connection, SchemaError> {
-        register_sqlite_vec()?;
-        Ok(Connection::open_in_memory()?)
+    #[cfg(not(target_family = "wasm"))]
+    fn vec_init() -> *const () {
+        sqlite_vec::sqlite3_vec_init as *const ()
     }
 
-    /// Bring the connection up to the latest schema version (no-op if current).
+    #[cfg(target_family = "wasm")]
+    fn vec_init() -> *const () {
+        sqlite_wasm_vec::sqlite3_vec_init as *const ()
+    }
+
+    /// Opens an in-memory connection with sqlite-vec available.
+    pub fn open_in_memory() -> Result<Connection, SchemaError> {
+        register_sqlite_vec()?;
+        let conn = Connection::open_in_memory()?;
+        super::configure_connection(&conn)?;
+        Ok(conn)
+    }
+
+    /// Migrates to the latest schema; each migration stamps
+    /// [`MIN_COMPATIBLE_SCHEMA_VERSION`]. A newer index is never written: it is
+    /// used unchanged when its stamp allows this app, else [`SchemaError::TooNew`].
+    ///
+    /// [`MIN_COMPATIBLE_SCHEMA_VERSION`]: crate::MIN_COMPATIBLE_SCHEMA_VERSION
     pub fn migrate(conn: &mut Connection) -> Result<(), SchemaError> {
-        MIGRATIONS
-            .to_latest(conn)
-            .map_err(|err| SchemaError::Migration(err.to_string()))
+        match MIGRATIONS.to_latest(conn) {
+            Ok(()) => Ok(()),
+            Err(rusqlite_migration::Error::MigrationDefinition(
+                MigrationDefinitionError::DatabaseTooFarAhead,
+            )) => {
+                if crate::is_compatible_schema(conn)? {
+                    Ok(())
+                } else {
+                    Err(SchemaError::TooNew {
+                        found: crate::read_user_version(conn)?,
+                        supported: crate::LATEST_SCHEMA_VERSION,
+                    })
+                }
+            }
+            Err(err) => Err(SchemaError::Migration(err.to_string())),
+        }
     }
 
     /// Stop at schema `version`, so schema-evolution tests can stage data in an
@@ -162,11 +268,13 @@ mod schema {
     }
 
     /// Open (creating if needed) and migrate `<root>/.reflect/index.sqlite`.
+    #[cfg(not(target_family = "wasm"))]
     pub fn open_index_at(root: &Path) -> Result<Connection, SchemaError> {
         register_sqlite_vec()?;
         let dir = root.join(super::REFLECT_DIR);
         std::fs::create_dir_all(&dir)?;
         let mut conn = Connection::open(dir.join(super::INDEX_FILE))?;
+        super::configure_connection(&conn)?;
         // Another PROCESS can hold this database too — a second app flavor on
         // the same graph, or the `reflect` CLI (which sets its own timeout).
         // Wait briefly for a cross-process lock to clear instead of failing
@@ -182,6 +290,7 @@ mod schema {
     /// holds the writer's lock. WAL readers see the last committed state, and
     /// the writer connection (opened first via [`open_index_at`]) owns the
     /// file's existence and schema.
+    #[cfg(not(target_family = "wasm"))]
     pub fn open_index_read_only_at(root: &Path) -> Result<Connection, SchemaError> {
         register_sqlite_vec()?;
         let path = root.join(super::REFLECT_DIR).join(super::INDEX_FILE);
@@ -192,6 +301,7 @@ mod schema {
                 | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        super::configure_connection(&conn)?;
         Ok(conn)
     }
 
@@ -216,6 +326,111 @@ mod schema {
         }
 
         #[test]
+        fn a_quoted_name_that_is_no_column_is_an_error() {
+            let mut conn = open_in_memory().unwrap();
+            migrate(&mut conn).unwrap();
+            let error = conn.prepare(r#"SELECT "titel" FROM "notes""#).unwrap_err();
+            assert!(error.to_string().contains("no such column"), "{error}");
+        }
+
+        #[test]
+        fn a_quoted_name_in_an_index_that_is_no_column_is_an_error() {
+            let mut conn = open_in_memory().unwrap();
+            migrate(&mut conn).unwrap();
+            let error = conn
+                .execute_batch(r#"CREATE INDEX probe ON notes(path) WHERE kind = "note""#)
+                .unwrap_err();
+            assert!(error.to_string().contains("no such column"), "{error}");
+        }
+
+        #[test]
+        fn a_write_to_a_shadow_table_is_an_error() {
+            let mut conn = open_in_memory().unwrap();
+            migrate(&mut conn).unwrap();
+            let error = conn
+                .execute_batch("DELETE FROM search_fts_data")
+                .unwrap_err();
+            assert!(error.to_string().contains("may not be modified"), "{error}");
+        }
+
+        fn set_user_version(conn: &Connection, version: usize) {
+            conn.pragma_update(None, "user_version", version as i64)
+                .unwrap();
+        }
+
+        fn set_min_compatible(conn: &Connection, version: usize) {
+            conn.execute(
+                UPSERT_STAMP,
+                (crate::MIN_COMPATIBLE_SCHEMA_KEY, version.to_string()),
+            )
+            .unwrap();
+        }
+
+        fn delete_min_compatible(conn: &Connection) {
+            conn.execute(
+                "DELETE FROM index_meta WHERE key = ?1",
+                [crate::MIN_COMPATIBLE_SCHEMA_KEY],
+            )
+            .unwrap();
+        }
+
+        #[test]
+        fn an_upgrade_replaces_an_older_stamp() {
+            let mut conn = open_in_memory().unwrap();
+            migrate_to(&mut conn, crate::LATEST_SCHEMA_VERSION - 1).unwrap();
+            set_min_compatible(&conn, 1);
+
+            migrate(&mut conn).unwrap();
+
+            assert_eq!(
+                crate::read_min_compatible_schema(&conn).unwrap(),
+                Some(crate::MIN_COMPATIBLE_SCHEMA_VERSION)
+            );
+        }
+
+        #[test]
+        fn a_newer_compatible_index_opens_without_migrating() {
+            let mut conn = open_in_memory().unwrap();
+            migrate(&mut conn).unwrap();
+            let newer = crate::LATEST_SCHEMA_VERSION + 1;
+            set_user_version(&conn, newer);
+            set_min_compatible(&conn, crate::LATEST_SCHEMA_VERSION);
+
+            migrate(&mut conn).unwrap();
+
+            assert_eq!(crate::read_user_version(&conn).unwrap(), newer);
+        }
+
+        #[test]
+        fn a_newer_incompatible_index_is_too_new() {
+            let mut conn = open_in_memory().unwrap();
+            migrate(&mut conn).unwrap();
+            let newer = crate::LATEST_SCHEMA_VERSION + 1;
+            set_user_version(&conn, newer);
+            set_min_compatible(&conn, newer);
+
+            let error = migrate(&mut conn).unwrap_err();
+
+            assert!(
+                matches!(error, SchemaError::TooNew { found, supported } if found == newer && supported == crate::LATEST_SCHEMA_VERSION),
+                "{error}"
+            );
+            assert_eq!(crate::read_user_version(&conn).unwrap(), newer);
+        }
+
+        #[test]
+        fn a_newer_index_without_a_stamp_is_too_new() {
+            let mut conn = open_in_memory().unwrap();
+            migrate(&mut conn).unwrap();
+            delete_min_compatible(&conn);
+            set_user_version(&conn, crate::LATEST_SCHEMA_VERSION + 1);
+
+            let error = migrate(&mut conn).unwrap_err();
+
+            assert!(matches!(error, SchemaError::TooNew { .. }), "{error}");
+        }
+
+        #[test]
         fn latest_schema_version_matches_migrations() {
             let mut conn = open_in_memory().unwrap();
             migrate(&mut conn).unwrap();
@@ -228,7 +443,6 @@ mod schema {
 }
 
 #[cfg(feature = "vec")]
-pub use schema::{
-    SchemaError, migrate, migrate_to, open_in_memory, open_index_at, open_index_read_only_at,
-    register_sqlite_vec, validate,
-};
+pub use schema::{SchemaError, migrate, migrate_to, open_in_memory, register_sqlite_vec, validate};
+#[cfg(all(feature = "vec", not(target_family = "wasm")))]
+pub use schema::{open_index_at, open_index_read_only_at};

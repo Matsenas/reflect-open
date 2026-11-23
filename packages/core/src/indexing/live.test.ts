@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppError } from '../errors.ts'
 import { createTestXArchiveService } from '../testing/capture.ts'
 import { createTestClockService } from '../testing/clock.ts'
-import { createNodeTestDatabaseService, seedNotes, type TestNote } from '../testing/database.ts'
+import { createTestDatabaseService, seedNotes, type TestNote } from '../testing/database.ts'
 import { createTestFileChangeService } from '../testing/file-change.ts'
 import { createTestNoteFileService } from '../testing/graph.ts'
 import { createTestIndexStoreService } from '../testing/index-store.ts'
@@ -11,6 +11,7 @@ import type { FileChange } from './file-change-service.ts'
 import { createIndexQueryService } from './index-query-service.ts'
 import type { ChangesAppliedEmitter } from './indexer.ts'
 import { createLiveIndex } from './live.ts'
+import { sleep } from '@ocavue/utils'
 
 const databases: { close(): void }[] = []
 
@@ -34,7 +35,7 @@ function setup(options?: {
   indexed?: readonly TestNote[]
   read?: (path: string) => Promise<void>
 }) {
-  const database = createNodeTestDatabaseService()
+  const database = createTestDatabaseService()
   databases.push(database)
   seedNotes(database, options?.indexed ?? [])
   const store = createTestIndexStoreService()
@@ -226,7 +227,7 @@ describe('LiveIndex.subscribe', () => {
     canApply = false
     pendingRead.resolve()
     await vi.waitFor(() => expect(finished).toContain('notes/started-visible.md'))
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await sleep(0)
 
     // The first batch had begun reading while visible, but did not start its
     // SQLite write after suspension. The second never began at all; the
@@ -295,7 +296,7 @@ describe('LiveIndex.subscribe', () => {
 
     liveIndex.subscribe(1, FILE_GENERATION)()
     emit([{ path: 'notes/a.md', kind: 'upsert' }])
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await sleep(0)
 
     expect(reads).toEqual([])
     expect(store.calls()).toEqual([])

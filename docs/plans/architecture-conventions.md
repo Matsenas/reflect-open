@@ -103,7 +103,7 @@ implements. Mobile-only services live in `CoreServices.mobile` (`null` elsewhere
   mobile). Do not add per-service hooks.
 - **Non-React desktop modules:** leading parameters are the services used (or the
   containers when three or more).
-- **Commands:** read services from `CommandContext`, never from an import.
+- **Command handlers:** registered by the UI with `useCommandHandler`; they read services through the React hooks, never from an import.
 
 Providers are thin shells over service state; the state machines are in core.
 (`RouterProvider` uses `subscribe` + `useState` because a `useSyncExternalStore` update
@@ -173,7 +173,7 @@ State is split **by kind**, not funneled through one store:
   projection, it never holds a second copy.**
 - **Service-owned state** (settings, theme, active graph, history, backup status,
   operations, chat) → lives **in the service** as a snapshot + `subscribe()`, read with
-  `useServiceState`. Not mirrored into a query cache or store.
+  `useStore` / `useSelector`. Not mirrored into a query cache or store.
 - **Editor state** → owned by meowdown/ProseMirror (the `<Editor>` is uncontrolled).
 - **Shared UI state** → **React context + hooks by default**. **Zustand** is available
   when a slice outgrows context (frequent updates re-rendering too widely, or state needed

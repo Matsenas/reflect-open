@@ -17,7 +17,17 @@ export {
   type TestOperationsService,
 } from './operations.ts'
 export { createTestOpenerService, type TestOpenerService } from './opener.ts'
+export {
+  createTestNativeChromeHost,
+  createTestNativeChromeService,
+  type TestNativeChromeHost,
+} from './native-chrome.ts'
 export { createTestAppHost, createTestAppServices, type TestAppServices } from './services.ts'
+export {
+  createTestSystemPreferencesService,
+  type TestSystemPreferencesOptions,
+  type TestSystemPreferencesService,
+} from './system-preferences.ts'
 export {
   createTestLifecycleService,
   type TestLifecycleService,

@@ -121,7 +121,7 @@ and shows as disconnected.
 
 - The sign-in is OAuth 2.0 for installed apps with PKCE. Reflect binds a
   listener on a free `127.0.0.1` port
-  (`apps/desktop/src-tauri/src/oauth_loopback.rs`), opens the consent page in
+  (`apps/tauri/src/oauth_loopback.rs`), opens the consent page in
   the system browser, and receives the authorization code on that port. The
   redirect's `state` is checked before the code is used.
 - The code is exchanged at `oauth2.googleapis.com/token`. Access tokens last
@@ -130,7 +130,7 @@ and shows as disconnected.
 - Events come from the Calendar API v3 (`calendarList`, then `events` per
   calendar with `singleEvents=true`), requesting only ids, titles, times,
   status and your own response.
-- The code lives in `apps/desktop/src/features/google-calendar/`.
+- The code lives in `apps/web/src/features/google-calendar/`.
 
 - A move is `PATCH events/{id}` with new `start` and `end`; a new event is
   `POST calendars/primary/events`. Both leave `sendUpdates` at Google's

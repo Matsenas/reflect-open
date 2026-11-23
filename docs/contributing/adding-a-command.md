@@ -2,19 +2,21 @@
 
 How a value travels from Rust to a React component. **Adding a command is two
 things: the Rust command, and a method on the core service that owns the
-domain.** The in-tree example is `app_version`: a `#[tauri::command]` in
-`lib.rs`, bound as `AppInfoService.version()`
-(`packages/core/src/ports/app-info-service.ts`), and read in React by
-`useAppVersion()` (`apps/desktop/src/hooks/use-app-version.ts`). This guide
-walks the same path with a hypothetical `note_stat` command.
+domain.** This guide walks the path with a hypothetical `note_stat` command.
+
+The Rust command is a method on `Core` in `crates/core` (crate `reflect-core`,
+no Tauri). Two shells call it by name through `Core::dispatch`: the Tauri desktop
+app and the Swift iOS shell.
 
 ```text
 React component / hook        useCoreServices()
   └─ service method           packages/core/src/<domain>/<name>-service.ts
-       └─ ipc.call            packages/core/src/ipc/ipc-service.ts  (zod validation)
+       └─ ipc.call            packages/core/src/ipc/ipc-service.ts  (typed by the command table)
             └─ transport.invoke   the `IpcBridge` given to `createCoreServices`
-                 └─ Tauri IPC apps/desktop/src/services/tauri-ipc.ts
-                      └─ #[tauri::command]  apps/desktop/src-tauri/src/<module>.rs
+                 ├─ Tauri IPC apps/web/src/services/tauri-ipc.ts
+                 └─ Swift IPC apps/web/src/services/swift-ipc.ts
+                      └─ Core::dispatch     crates/core/src/lib.rs
+                           └─ Core method   crates/core/src/<module>.rs
 ```
 
 First check whether you need a new command. Per
@@ -24,26 +26,79 @@ First check whether you need a new command. Per
 
 ## 1. The Rust command
 
-Put it in the module that owns the capability (`fs/`, `db/`, `settings.rs`,
-`recents.rs`, `secrets.rs`, `git.rs`, `capture.rs`, `embed.rs`, …) or a new one.
-Commands are snake_case, return `AppResult<T>`, and serialize camelCase:
+Put the method in the `crates/core` module that owns the capability (`fs/`,
+`db.rs`, `git.rs`, `capture.rs`, `embed.rs`, …) or a new one. State that
+commands share (the graph session, the index session, the background
+assertions) is a field of `Core`. Commands are snake_case, return
+`AppResult<T>` unless they cannot fail, and serialize camelCase. A type that
+crosses the boundary lives in `crates/types`, so the generator can print it
+for TypeScript and Swift:
 
 ```rust
-// apps/desktop/src-tauri/src/fs/mod.rs
-#[derive(serde::Serialize)]
+// crates/types/src/graph.rs
+#[derive(Serialize)]
+#[cfg_attr(feature = "codegen", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct NoteStat {
     pub size_bytes: u64,
     pub modified_ms: u64,
 }
+```
 
-/// Command: file metadata for one note (graph-relative path).
-#[tauri::command]
-pub fn note_stat(path: String, state: tauri::State<GraphState>) -> AppResult<NoteStat> {
-    let root = current_root(&state)?;
-    let resolved = resolve(&root, &path)?; // traversal guard — see below
-    // ...
+```rust
+// crates/core/src/fs/mod.rs
+
+impl Core {
+    /// Command: file metadata for one note (graph-relative path).
+    pub fn note_stat(&self, path: String) -> AppResult<NoteStat> {
+        let root = current_root(&self.graph)?;
+        let resolved = resolve(&root, &path)?; // traversal guard — see below
+        // ...
+    }
 }
+```
+
+Then add its row to the command table. Both shells dispatch from it, and the
+generator prints the args and result types from it:
+
+```rust
+// crates/types/src/commands.rs, in the `core` block: one row per command.
+note_stat(path: String) -> NoteStat,
+```
+
+The argument names become the camelCase keys of the JSON arguments. A row for
+an `async` method has `.await` before the arrow. A row for a method that
+returns its value without `AppResult` has `infallible` before the arrow. The
+result type must match the method: a mismatch fails to compile. Every command
+runs on a blocking-pool thread, never on the main thread.
+
+A command that only reads or writes the SQLite index is not a `Core` method.
+Its row goes in the `index_write` or `index_read` block, and its method on
+`IndexCommands` in `crates/index/src/commands.rs`. `Core` routes both blocks
+to it, and a read runs on the blocking pool. The SQL of a read is a function
+in `crates/index/src/read/`; `IndexSession::read` runs it in one read
+transaction, and `crates/index/src/tests.rs` tests it on the real schema. The
+service calls it with `database.read(command, args)`. A write takes the index
+`generation` that `index_open` returned, and `IndexSession` drops a write with
+a stale one; it resolves no graph root.
+
+A command that exists only on the desktop (windows, menus) is a
+`#[tauri::command]` in the Tauri crate. Its row goes in the `desktop` block as
+`module::name(args) -> Result`, and lists only the arguments the frontend
+sends. The Tauri handler is built from that block. Only the names are
+checked: the compiler does not compare the row with the function signature.
+
+A command that the Swift shell answers (`plugin:<name>|<command>`,
+`host.<command>`) goes in the `shell` block as
+`"name" => identifier(ArgsType) -> Result`. The arguments are one named type
+from `crates/types/src/shell.rs` (`NoArgs` for none), so Swift can decode
+them. Swift registers the handler under the camelCase
+case of `ShellCommandName` (`recording_start` becomes `.recordingStart`).
+
+Then regenerate the TypeScript and Swift types and commit the output:
+
+```bash
+pnpm gen:types
 ```
 
 - **Errors are the shared contract.** Return `AppError` (from `reflect-types`,
@@ -65,19 +120,16 @@ pub fn note_stat(path: String, state: tauri::State<GraphState>) -> AppResult<Not
 - **No product policy.** A command exposes a primitive. "What to do when X"
   belongs in `@reflect/core`.
 
-Register it in `tauri::generate_handler![...]` in
-`apps/desktop/src-tauri/src/lib.rs`. A missing registration compiles fine and
-fails at runtime with "command not found".
-
 Test the pure helper with `#[cfg(test)]`, not the command wrapper.
-`settings.rs` is the model: `settings_load`/`settings_save` wrap
-`load_from`/`save_to`, which the tests exercise with `tempfile`. Stage the
-sidecars once before compiling the desktop crate:
+`crates/core/src/settings.rs` is the model: `settings_load`/`settings_save`
+wrap `load_from`/`save_to`, which the tests exercise with `tempfile`.
 
 ```bash
-pnpm --filter @reflect/desktop sidecar
-cargo test -p reflect-open
+cargo test -p reflect-core
 ```
+
+Stage the sidecars once before compiling the desktop crate
+(`pnpm --filter @reflect/tauri sidecar`).
 
 ## 2. The service method
 
@@ -87,9 +139,9 @@ Components never call `invoke`. `note_stat` is graph file IO, so it belongs to
 `read` and `write`:
 
 ```ts
-const noteStatSchema = z.object({ sizeBytes: z.number(), modifiedMs: z.number() })
+import type { NoteStat } from '@reflect/types'
 
-export type NoteStat = z.infer<typeof noteStatSchema>
+export type { NoteStat }
 
 export interface NoteFileService {
   // ...
@@ -102,18 +154,21 @@ export interface NoteFileService {
 class NoteFileServiceImpl implements NoteFileService {
   // ...
   async stat(path: string): Promise<NoteStat> {
-    return await this.#deps.ipc.call('note_stat', { path }, noteStatSchema)
+    return await this.#deps.ipc.call('note_stat', { path })
   }
 }
 ```
 
-- `IpcBridgeService.call` is the one place an IPC response becomes typed: a
-  schema mismatch throws a `parse` `AppError` naming the command, and any
-  rejection becomes an `AppError`. Your method adds no error handling.
-- A command returning `()` serializes as `null`: validate with `z.null()`
-  (`voidSchema` in `settings/settings-service.ts`).
-- Schemas live next to the service, or in the domain's `schemas.ts` when
-  shared.
+- `IpcBridgeService.call` takes its args and result types from the command
+  table, and turns any rejection into an `AppError`. Your method adds no error
+  handling. An `Option` argument is required as `T | null`.
+- Pass a zod schema as the third argument only when the result needs a
+  stricter check than its Rust type, for example data read from disk or the
+  network (`settings_load`, `x_syndication_fetch`). A mismatch throws a `parse`
+  `AppError` naming the command.
+- `ipc.callBytes(command, args)` calls a command whose reply is raw bytes
+  (`asset_read_binary`), and `ipc.callBinary` sends a raw byte body
+  (`asset_upload_append`).
 - A mutating method takes `generation: number` and passes it on
   (`write(path, contents, generation)`).
 - Export new types the apps import from `packages/core/src/index.ts`.
@@ -122,8 +177,9 @@ class NoteFileServiceImpl implements NoteFileService {
   it needs `stat` too, or `pnpm typecheck` fails.
 
 Plain-browser dev (`pnpm dev` without the shell) answers commands from
-`apps/desktop/src/dev/dev-bridge.ts` and throws on unknown ones. Add a `case`
-there if the feature must work in that mode.
+`apps/web/src/dev/dev-bridge.ts` and throws on unknown ones. Add a `case`
+there if the feature must work in that mode, and read its args with
+`argsOf(command, args)`.
 
 If no service owns the capability, add one: see [services.md](services.md).
 React reaches the method through the service:
@@ -153,16 +209,18 @@ expect(ipc.calls()).toEqual([{ command: 'note_stat', args: { path: 'notes/a.md' 
 ```
 
 `packages/core/src/ipc/ipc-service.test.ts` covers the error paths. A one-line
-`ipc.call()` method needs little: cover the schema if it normalizes, and the
-behavior in the module that consumes it. See [testing.md](testing.md).
+`ipc.call()` method needs little: cover the behavior in the module that
+consumes it. See [testing.md](testing.md).
 
 ## Checklist
 
-- [ ] Rust: command in the owning module, `AppResult<T>`, camelCase serde,
-      `resolve()`d paths, generation-pinned if mutating or a background read
-- [ ] Rust: registered in `lib.rs` `generate_handler!`
-- [ ] Rust: `#[cfg(test)]` tests on the pure helper; `cargo test -p reflect-open`
-- [ ] TS: zod schema + method through `ipc.call()` on the owning service;
+- [ ] Rust: `Core` method in the owning `crates/core` module, `AppResult<T>`,
+      camelCase serde, `resolve()`d paths, generation-pinned if mutating or a
+      background read
+- [ ] Rust: boundary types in `crates/types`, a row in the command table
+      (`crates/types/src/commands.rs`), then `pnpm gen:types`
+- [ ] Rust: `#[cfg(test)]` tests on the pure helper; `cargo test -p reflect-core`
+- [ ] TS: method through `ipc.call()` on the owning service;
       `generation` parameter if mutating
 - [ ] TS: test double updated; new types exported from `packages/core/src/index.ts`
 - [ ] TS: behavior covered over `createTestIpcBridgeService()` where it matters

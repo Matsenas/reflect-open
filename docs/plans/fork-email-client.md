@@ -15,8 +15,8 @@ everything, as in the rest of the app.
 plan turns its Email switch on. It reuses that plan's account service and
 token handling, and the route and sidebar seams the planner added
 (`packages/app/src/navigation/route.ts`,
-`apps/desktop/src/components/sidebar/sidebar.tsx`,
-`apps/desktop/src/lib/commands/app-commands.ts`).
+`apps/web/src/components/sidebar/sidebar.tsx`,
+`packages/app/src/commands/app-commands.ts`).
 
 ## Scope
 
@@ -83,7 +83,7 @@ token handling, and the route and sidebar seams the planner added
 - **`Copy to note` respects private notes.** It only writes into the graph;
   nothing about the note goes back to Google. It is the one place mail
   becomes markdown, and it is always a user action.
-- **Code layout.** `apps/desktop/src/features/email/`: `gmail-service.ts`
+- **Code layout.** `apps/web/src/features/email/`: `gmail-service.ts`
   (API calls, zod schemas, MIME decode and encode), `lib/` for pure parsing
   (headers, bodies, quoting, the RFC 2822 message a send needs),
   the route screen and its panes, and hooks. The Rust side gains nothing:

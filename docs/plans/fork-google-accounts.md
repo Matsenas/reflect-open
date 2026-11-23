@@ -13,10 +13,10 @@ switches (Calendar, Email), no Contacts, Resources or Email Settings rows.
 **Status:** Planned. Fork-only (`Matsenas/reflect-open`); not intended for upstream.
 
 **Depends on:** the Google Calendar integration
-(`apps/desktop/src/features/google-calendar/`,
+(`apps/web/src/features/google-calendar/`,
 [docs/fork-google-calendar.md](../fork-google-calendar.md)), the loopback
-listener (`apps/desktop/src-tauri/src/oauth_loopback.rs`), and the existing
-_Accounts_ settings section (`apps/desktop/src/components/settings/accounts-section.tsx`).
+listener (`apps/tauri/src/oauth_loopback.rs`), and the existing
+_Accounts_ settings section (`apps/web/src/components/settings/accounts-section.tsx`).
 [Event details](fork-calendar-event-details.md) and
 [the email client](fork-email-client.md) build on this plan.
 

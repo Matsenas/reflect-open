@@ -45,7 +45,7 @@ jobs:
       - name: Compute the version
         id: version
         run: |
-          base=$(node -p "require('./apps/desktop/package.json').version")
+          base=$(node -p "require('./apps/web/package.json').version")
           case "$base" in
             *-*) version="$base.fork.$GITHUB_RUN_NUMBER" ;;
             *) version="$base-fork.$GITHUB_RUN_NUMBER" ;;
@@ -59,8 +59,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          pnpm --filter @reflect/desktop tauri build \
-            --config src-tauri/tauri.fork.conf.json \
+          pnpm --filter @reflect/tauri tauri build \
+            --config tauri.fork.conf.json \
             --config "{\"version\":\"$VERSION\",\"bundle\":{\"createUpdaterArtifacts\":true}}"
 
       - name: Publish the release

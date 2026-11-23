@@ -6,12 +6,12 @@
 
 use serde::Serialize;
 
-// The enum mirrors the full TS `AppError` contract. `Parse` is only produced
-// on the TypeScript boundary, so Rust never constructs it — kept for contract
-// parity. `Unknown` is also the fail-loud answer from the embedding
-// stand-in on platforms without an embedding runtime.
+// The enum mirrors the full TS `AppError` contract. `Unknown` is also the
+// fail-loud answer from the embedding stand-in on platforms without an
+// embedding runtime.
 #[allow(dead_code)]
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "codegen", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AppError {
     /// Filesystem / IO failure.
@@ -33,6 +33,8 @@ pub enum AppError {
     Auth { message: String },
     /// The remote is unreachable (offline, DNS, timeout) — retryable.
     Network { message: String },
+    /// The graph's index comes from a newer app whose schema this app cannot use.
+    IndexTooNew { message: String },
     /// Anything not covered above.
     Unknown { message: String },
 }
@@ -88,6 +90,7 @@ impl AppError {
             | Self::Parse { message }
             | Self::Auth { message }
             | Self::Network { message }
+            | Self::IndexTooNew { message }
             | Self::Unknown { message } => message,
         }
     }

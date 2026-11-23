@@ -4,7 +4,7 @@ import { AppError } from '../errors.ts'
 import { parseNote } from '../markdown/index.ts'
 import { createTestXArchiveService } from '../testing/capture.ts'
 import { createTestClockService } from '../testing/clock.ts'
-import { createNodeTestDatabaseService, seedNotes, type TestNote } from '../testing/database.ts'
+import { createTestDatabaseService, seedNotes, type TestNote } from '../testing/database.ts'
 import { createTestFileChangeService } from '../testing/file-change.ts'
 import { createTestNoteFileService } from '../testing/graph.ts'
 import {
@@ -66,7 +66,7 @@ function setup(options?: {
   stored?: readonly StoredNote[]
   read?: (path: string) => void
 }) {
-  const database = createNodeTestDatabaseService()
+  const database = createTestDatabaseService()
   databases.push(database)
   seedNotes(database, options?.indexed ?? [])
   for (const { path, markdown, fileHash, mtime } of options?.stored ?? []) {
@@ -719,7 +719,7 @@ describe('reconcile over the native scan delta', () => {
 describe('iCloud eviction placeholders (Plan 21)', () => {
   // Reconcile-side placeholder rules (never a candidate, never an orphan)
   // now live in the Rust scan — `reconcile_scan_classifies_candidates_orphans_and_skips`
-  // in src-tauri covers them. Only the rebuild path still walks the listing here.
+  // in crates/index/src/tests.rs covers them. Only the rebuild path still walks the listing here.
   it('rebuild indexes readable files and skips evicted ones', async () => {
     const { indexer, store, reads } = setup({
       files: {

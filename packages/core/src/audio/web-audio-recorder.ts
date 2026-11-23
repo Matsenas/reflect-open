@@ -1,4 +1,5 @@
 import type { ClockService, TimerHandle } from '../ports/clock-service.ts'
+import { WritableStore, type Store } from '../store.ts'
 import type { Unlisten } from '../unlisten.ts'
 import type {
   RecordingLevelEvent,
@@ -14,6 +15,7 @@ import {
   type AudioRecorderService,
   type AudioRecorderState,
 } from './audio-recorder-service.ts'
+import { noop } from '@ocavue/utils'
 
 /**
  * The part of a `MediaRecorder` the web recorder drives.
@@ -108,8 +110,8 @@ export interface WebAudioRecorderDeps {
 
 class WebAudioRecorderImpl implements AudioRecorderService {
   readonly #deps: WebAudioRecorderDeps
-  #state: AudioRecorderState = 'idle'
-  readonly #stateListeners = new Set<(state: AudioRecorderState) => void>()
+  readonly #state = new WritableStore<AudioRecorderState>('idle')
+  readonly state: Store<AudioRecorderState> = this.#state
   readonly #levelListeners = new Set<(event: RecordingLevelEvent) => void>()
   readonly #segmentListeners = new Set<(segment: AudioRecorderSegment) => void>()
   readonly #reminderListeners = new Set<(elapsedMs: number) => void>()
@@ -163,14 +165,6 @@ class WebAudioRecorderImpl implements AudioRecorderService {
     )
   }
 
-  state(): AudioRecorderState {
-    return this.#state
-  }
-
-  subscribeState(listener: (state: AudioRecorderState) => void): Unlisten {
-    return subscribeTo(this.#stateListeners, listener)
-  }
-
   stream(): MediaStream | null {
     return this.#input
   }
@@ -186,14 +180,14 @@ class WebAudioRecorderImpl implements AudioRecorderService {
     }
     this.#requesting = true
     const owner = this.#session
-    this.#setState('requesting')
+    this.#state.set('requesting')
     let stream: MediaStream
     try {
       stream = await devices.getUserMedia({ audio: true })
     } catch (error) {
       if (this.#currentSession() === owner) {
         this.#requesting = false
-        this.#setState('idle')
+        this.#state.set('idle')
       }
       throw error
     }
@@ -222,7 +216,7 @@ class WebAudioRecorderImpl implements AudioRecorderService {
       // the state at `requesting`.
       this.#stopTracks(stream)
       this.#recorder = null
-      this.#setState('idle')
+      this.#state.set('idle')
       throw error
     }
 
@@ -231,7 +225,7 @@ class WebAudioRecorderImpl implements AudioRecorderService {
     this.#ticker = clock.setInterval(() => {
       this.#tick()
     }, ELAPSED_TICK_MS)
-    this.#setState('recording')
+    this.#state.set('recording')
     return { sessionStartedMs: this.#startedAt }
   }
 
@@ -292,8 +286,8 @@ class WebAudioRecorderImpl implements AudioRecorderService {
 
   status(): RecordingStatus {
     return {
-      recording: this.#state === 'recording',
-      elapsedMs: this.#state === 'recording' ? this.#deps.clock.now() - this.#startedAt : 0,
+      recording: this.#state.get() === 'recording',
+      elapsedMs: this.#state.get() === 'recording' ? this.#deps.clock.now() - this.#startedAt : 0,
     }
   }
 
@@ -328,7 +322,7 @@ class WebAudioRecorderImpl implements AudioRecorderService {
   }
 
   subscribeStopped(): Unlisten {
-    return () => {}
+    return noop
   }
 
   subscribeReminder(listener: (elapsedMs: number) => void): Unlisten {
@@ -336,7 +330,7 @@ class WebAudioRecorderImpl implements AudioRecorderService {
   }
 
   subscribeNativeAction(): Unlisten {
-    return () => {}
+    return noop
   }
 
   #recorderClass(): WebMediaRecorderConstructor | undefined {
@@ -360,14 +354,6 @@ class WebAudioRecorderImpl implements AudioRecorderService {
 
   #currentSession(): number {
     return this.#session
-  }
-
-  #setState(next: AudioRecorderState): void {
-    if (next === this.#state) {
-      return
-    }
-    this.#state = next
-    emit(this.#stateListeners, next)
   }
 
   #pickMimeType(): string | undefined {
@@ -403,7 +389,7 @@ class WebAudioRecorderImpl implements AudioRecorderService {
       this.#stopTracks(this.#input)
     }
     this.#input = null
-    this.#setState('idle')
+    this.#state.set('idle')
   }
 
   #attachRecorder(stream: MediaStream): WebMediaRecorder {

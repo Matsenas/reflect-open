@@ -13,7 +13,7 @@ of today's inline title field.
 **Status:** Planned. Fork-only (`Matsenas/reflect-open`); not intended for upstream.
 
 **Depends on:** the planner's Google event blocks
-(`apps/desktop/src/features/google-calendar/google-event-block.tsx`), the
+(`apps/web/src/features/google-calendar/google-event-block.tsx`), the
 calendar service's `moveEvent` and `createEvent`, and
 [multiple Google accounts](fork-google-accounts.md) for the account an event
 belongs to. It can ship before that plan against the single account.
