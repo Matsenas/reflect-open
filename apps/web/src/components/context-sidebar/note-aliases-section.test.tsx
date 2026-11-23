@@ -4,11 +4,10 @@ import {
   upsertFrontmatter,
   type NoteDocumentService,
 } from '@reflect/core'
-import { createTestCoreServices } from '@reflect/core/testing'
+import { createTestCoreServices, createTestDatabaseService } from '@reflect/core/testing'
 import { userEvent } from 'vitest/browser'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '@/test-utils/render-in-app.tsx'
-import { createWasmTestDatabaseService } from '@/test-utils/test-database.ts'
 import { NoteAliasesSection } from './note-aliases-section.tsx'
 
 const noteSource = { value: '# A\n' }
@@ -18,7 +17,7 @@ const commitNoteFrontmatter = vi.fn<NoteDocumentService['commitFrontmatter']>()
 async function renderSection(isAdding: boolean) {
   const onAddingDone = vi.fn()
   const core = createTestCoreServices({
-    database: createWasmTestDatabaseService(),
+    database: createTestDatabaseService(),
     noteDocuments: {
       readSource: readNoteSource,
       readExisting: async (path) => await readNoteSource(path),
