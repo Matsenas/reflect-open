@@ -1,16 +1,12 @@
+import type { NoteRow, PinnedNoteRow } from '@reflect/types'
 import { describe, expect, it, vi } from 'vitest'
 import { AppError } from '../errors.ts'
 import type { NoteFileService } from '../graph/note-file-service.ts'
 import { createTestClockService } from '../testing/clock.ts'
 import { createPathService, createPosixPathTransport } from '../ports/path-service.ts'
 import type { IndexLifecycleService } from '../indexing/index-lifecycle-service.ts'
-import {
-  createIndexQueryService,
-  type IndexQueryService,
-  type NoteRow,
-  type PinnedNote,
-} from '../indexing/index-query-service.ts'
-import { createNodeTestDatabaseService } from '../testing/database.ts'
+import { createIndexQueryService, type IndexQueryService } from '../indexing/index-query-service.ts'
+import { createTestDatabaseService } from '../testing/database.ts'
 import { createTestIndexLifecycleService } from '../testing/index-lifecycle.ts'
 import { createTestNoteSession, type TestNoteSessionOptions } from '../testing/documents.ts'
 import { createTestFileChangeService } from '../testing/file-change.ts'
@@ -91,7 +87,7 @@ function createNoteActions(deps: {
     openDocuments,
     indexLifecycle: deps.indexLifecycle ?? recordingIndexLifecycle(indexLog),
     indexQuery:
-      deps.indexQuery ?? createIndexQueryService({ database: createNodeTestDatabaseService() }),
+      deps.indexQuery ?? createIndexQueryService({ database: createTestDatabaseService() }),
     noteRows: deps.noteRows ?? createNoteRowService({ graphSession: graph }),
     progress: deps.progress ?? createTestProgressPort(),
     path: createPathService({ transport: createPosixPathTransport('/home/test') }),
@@ -112,7 +108,7 @@ function setup(options?: {
   /**
    * The pinned shelf the index lists.
    */
-  pinned?: readonly PinnedNote[] | (() => Promise<PinnedNote[]>)
+  pinned?: readonly PinnedNoteRow[] | (() => Promise<PinnedNoteRow[]>)
   /**
    * Index rows by path, for the privacy the index reports.
    */
@@ -126,7 +122,7 @@ function setup(options?: {
   const graph = createTestGraph()
   const noteRows = createNoteRowService({ graphSession: graph })
   const pinned = options?.pinned ?? []
-  const indexQuery = createIndexQueryService({ database: createNodeTestDatabaseService() })
+  const indexQuery = createIndexQueryService({ database: createTestDatabaseService() })
   vi.spyOn(indexQuery, 'getPinnedNotes').mockImplementation(
     typeof pinned === 'function' ? pinned : () => Promise.resolve([...pinned]),
   )
@@ -147,7 +143,7 @@ function setup(options?: {
   return { actions, files, session, openDocuments, progress, noteRows, graph }
 }
 
-function shelfNote(path: string, pinnedOrder: number | null): PinnedNote {
+function shelfNote(path: string, pinnedOrder: number | null): PinnedNoteRow {
   return { path, title: path, dailyDate: null, pinnedOrder }
 }
 
@@ -191,7 +187,7 @@ describe('togglePinned', () => {
     expect(files.writes()).toEqual([
       { path: 'notes/a.md', contents: '---\npinned: 3072\n---\n\n# A\n', generation: 3 },
     ])
-    expect(noteRows.getOverlay('notes/a.md')).toEqual({ isPinned: true, pinnedOrder: 3072 })
+    expect(noteRows.get().get('notes/a.md')).toEqual({ isPinned: true, pinnedOrder: 3072 })
   })
 
   it('writes a bare `pinned: true` when the shelf cannot be read', async () => {
@@ -207,7 +203,7 @@ describe('togglePinned', () => {
     })
 
     expect(files.getWrites('notes/a.md')).toEqual(['---\npinned: true\n---\n\n# A\n'])
-    expect(noteRows.getOverlay('notes/a.md')).toEqual({ isPinned: true, pinnedOrder: null })
+    expect(noteRows.get().get('notes/a.md')).toEqual({ isPinned: true, pinnedOrder: null })
   })
 
   it('gives two quick pins distinct orders through the overlay', async () => {
@@ -235,7 +231,7 @@ describe('togglePinned', () => {
 
     expect(files.getWrites('notes/a.md')).toEqual(['# A\n'])
     // The shelf predicted a pin; the note's frontmatter corrected it.
-    expect(noteRows.getOverlay('notes/a.md')).toEqual({ isPinned: false })
+    expect(noteRows.get().get('notes/a.md')).toEqual({ isPinned: false })
   })
 
   it('records the predicted pin before the note is read', async () => {
@@ -243,7 +239,7 @@ describe('togglePinned', () => {
     const read = vi.spyOn(files, 'read')
     let overlayAtRead: unknown = 'unread'
     read.mockImplementationOnce(async (...args) => {
-      overlayAtRead = noteRows.getOverlay('notes/a.md')
+      overlayAtRead = noteRows.get().get('notes/a.md')
       read.mockRestore()
       return await files.read(...args)
     })
@@ -289,7 +285,7 @@ describe('togglePinned', () => {
   })
 
   it('answers a second call while the first is in flight with the first result', async () => {
-    const gate = Promise.withResolvers<PinnedNote[]>()
+    const gate = Promise.withResolvers<PinnedNoteRow[]>()
     const getPinnedNotes = vi.fn(() => gate.promise)
     const { actions, files } = setup({ files: { 'notes/a.md': '# A\n' }, pinned: getPinnedNotes })
     const first = actions.togglePinned('notes/a.md')
@@ -307,7 +303,7 @@ describe('togglePinned', () => {
   })
 
   it('does not dedupe across notes or generations', async () => {
-    const gate = Promise.withResolvers<PinnedNote[]>()
+    const gate = Promise.withResolvers<PinnedNoteRow[]>()
     let calls = 0
     const { actions, graph } = setup({
       files: { 'notes/a.md': '# A\n', 'notes/b.md': '# B\n' },
@@ -344,7 +340,7 @@ describe('togglePinned', () => {
 
     await expect(actions.togglePinned('notes/a.md')).resolves.toEqual({ status: 'failed' })
     expect(files.writes()).toEqual([])
-    expect(noteRows.getOverlay('notes/a.md')).toBeNull()
+    expect(noteRows.get().get('notes/a.md')).toBeUndefined()
     expect(progress.snapshot()).toMatchObject([
       { label: 'Updating pin', status: 'failed', message: 'disk on fire' },
     ])
@@ -362,7 +358,7 @@ describe('togglePinned', () => {
 
     await expect(actions.togglePinned('notes/a.md')).resolves.toEqual({ status: 'failed' })
 
-    expect(noteRows.getOverlay('notes/a.md')).toEqual({
+    expect(noteRows.get().get('notes/a.md')).toEqual({
       gistUrl: 'https://gist.github.com/alex/g1',
     })
   })
@@ -381,7 +377,7 @@ describe('unpin', () => {
       pinOrder: null,
     })
 
-    expect(noteRows.getOverlay('notes/a.md')).toEqual({ isPinned: false })
+    expect(noteRows.get().get('notes/a.md')).toEqual({ isPinned: false })
     expect(liveContent).not.toHaveBeenCalled()
     expect(session?.getCalls('commitFrontmatter')).toEqual([[{ pinned: false }]])
   })
@@ -433,7 +429,7 @@ describe('reorderPinned', () => {
 
     const first = actions.reorderPinned([{ path: 'notes/a.md', pinnedOrder: 1024 }])
     const second = actions.reorderPinned([{ path: 'notes/a.md', pinnedOrder: 2048 }])
-    expect(noteRows.getOverlay('notes/a.md')).toEqual({ pinnedOrder: 2048 })
+    expect(noteRows.get().get('notes/a.md')).toEqual({ pinnedOrder: 2048 })
 
     gate.resolve()
     await Promise.all([first, second])
@@ -461,7 +457,7 @@ describe('reorderPinned', () => {
     await expect(
       actions.reorderPinned([{ path: 'notes/a.md', pinnedOrder: 1024 }]),
     ).rejects.toThrow('disk full')
-    expect(noteRows.getOverlay('notes/a.md')).toBeNull()
+    expect(noteRows.get().get('notes/a.md')).toBeUndefined()
     // A failed reorder does not block the next one.
     await expect(
       actions.reorderPinned([{ path: 'notes/a.md', pinnedOrder: 2048 }]),
@@ -477,7 +473,7 @@ describe('togglePrivate', () => {
       status: 'done',
       isPrivate: true,
     })
-    expect(noteRows.getOverlay('notes/a.md')).toEqual({ isPrivate: true })
+    expect(noteRows.get().get('notes/a.md')).toEqual({ isPrivate: true })
 
     expect(files.writes()).toEqual([
       { path: 'notes/a.md', contents: '---\nprivate: true\n---\n\n# A\n', generation: 3 },
@@ -517,7 +513,7 @@ describe('togglePrivate', () => {
     const read = vi.spyOn(files, 'read')
     let overlayAtRead: unknown = 'unread'
     read.mockImplementationOnce(async (...args) => {
-      overlayAtRead = noteRows.getOverlay('notes/a.md')
+      overlayAtRead = noteRows.get().get('notes/a.md')
       read.mockRestore()
       return await files.read(...args)
     })
@@ -550,7 +546,7 @@ describe('togglePrivate', () => {
   })
 
   it('is deduped apart from pin actions on the same note', async () => {
-    const gate = Promise.withResolvers<PinnedNote[]>()
+    const gate = Promise.withResolvers<PinnedNoteRow[]>()
     const { actions } = setup({ files: { 'notes/a.md': '# A\n' }, pinned: () => gate.promise })
     const pin = actions.togglePinned('notes/a.md')
 
@@ -567,7 +563,7 @@ describe('togglePrivate', () => {
     })
 
     await expect(actions.togglePrivate('notes/a.md')).resolves.toEqual({ status: 'failed' })
-    expect(noteRows.getOverlay('notes/a.md')).toBeNull()
+    expect(noteRows.get().get('notes/a.md')).toBeUndefined()
     expect(progress.snapshot()).toMatchObject([
       { label: 'Updating privacy', status: 'failed', message: 'disk full' },
     ])
@@ -600,7 +596,6 @@ function lazySession(
     onSnapshot: (snapshot) => {
       snapshots.push(snapshot)
     },
-    applyContent: () => {},
     createIfMissing: true,
     missingSeed: '#\n',
     saveDebounceMs: 10,
@@ -618,7 +613,7 @@ describe('trash', () => {
     })
 
     expect(files.trashed()).toEqual(['notes/keep.md'])
-    expect(noteRows.getOverlay('notes/keep.md')).toEqual({ trashed: true })
+    expect(noteRows.get().get('notes/keep.md')).toEqual({ trashed: true })
   })
 
   it('trashes the file, then discards its open session so it cannot resurrect', async () => {
@@ -649,7 +644,7 @@ describe('trash', () => {
 
     expect(deleteFile).not.toHaveBeenCalled()
     // The row leaves the list at once; the overlay retires when the index reports no row.
-    expect(noteRows.getOverlay('notes/new.md')).toEqual({ trashed: true })
+    expect(noteRows.get().get('notes/new.md')).toEqual({ trashed: true })
     expect(session?.getCalls('discard')).toHaveLength(1)
   })
 
@@ -710,7 +705,7 @@ describe('trash', () => {
     expect(session?.getCalls('discard')).toEqual([])
     expect(session?.getCalls('cancelDelete')).toHaveLength(1)
     expect(sessionFor).toHaveBeenCalledOnce()
-    expect(noteRows.getOverlay('notes/gone.md')).toBeNull()
+    expect(noteRows.get().get('notes/gone.md')).toBeUndefined()
   })
 
   it('refuses a daily note and never touches disk or sessions', async () => {
@@ -766,7 +761,7 @@ describe('trashMany', () => {
 
     await expect(actions.trashMany([])).resolves.toEqual({ succeeded: [], failed: [] })
 
-    expect(progress.getAll()).toEqual([])
+    expect(progress.get()).toEqual([])
   })
 
   it('trashes every note in order under one operation', async () => {
@@ -780,9 +775,9 @@ describe('trashMany', () => {
     })
 
     expect(files.trashed()).toEqual(['notes/a.md', 'notes/b.md'])
-    expect([...noteRows.getOverlays().keys()]).toEqual(['notes/a.md', 'notes/b.md'])
+    expect([...noteRows.get().keys()]).toEqual(['notes/a.md', 'notes/b.md'])
     expect(progress.started()).toMatchObject([{ label: 'Trashing notes', ended: true }])
-    expect(progress.getAll()).toEqual([])
+    expect(progress.get()).toEqual([])
   })
 
   it('keeps going past a failure and fails the operation with the last error', async () => {
@@ -813,7 +808,7 @@ describe('trashMany', () => {
     ])
     expect(files.trashed()).toEqual(['notes/a.md', 'notes/c.md'])
     // A note that failed stays listed.
-    expect([...noteRows.getOverlays().keys()]).toEqual(['notes/a.md', 'notes/c.md'])
+    expect([...noteRows.get().keys()]).toEqual(['notes/a.md', 'notes/c.md'])
     expect(progress.snapshot()).toMatchObject([
       { label: 'Trashing notes', status: 'failed', message: 'Daily notes cannot be deleted' },
     ])
@@ -942,7 +937,7 @@ describe('with no graph open', () => {
     ).resolves.toEqual([])
 
     expect(files.writes()).toEqual([])
-    expect(progress.getAll()).toEqual([])
+    expect(progress.get()).toEqual([])
   })
 
   it('rejects a trash and fails a batch trash with the reason', async () => {

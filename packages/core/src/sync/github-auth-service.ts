@@ -3,7 +3,7 @@ import { safeParseJson } from '@reflect/utils'
 import type { ClockService } from '../ports/clock-service.ts'
 import type { HttpService } from '../ports/http-service.ts'
 import { isAppError, AppError } from '../errors.ts'
-import type { Unlisten } from '../unlisten.ts'
+import { WritableStore, type Store } from '../store.ts'
 import type { SecretStoreService } from '../secrets/secret-store-service.ts'
 import type { GitCredential } from './git-repository-service.ts'
 import { apiHeaders, JSON_HEADERS, readJson } from './github-api.ts'
@@ -135,6 +135,11 @@ export function githubCredential(token: string): GitCredential {
  */
 const REFRESH_MARGIN_MS = 5 * 60 * 1000
 
+/**
+ * How long a stored app token must stay valid for a push that may not refresh it.
+ */
+const PEEK_MARGIN_MS = 60 * 1000
+
 function toAuth(
   accessToken: string,
   parsed: { refresh_token?: string | undefined; expires_in?: number | undefined },
@@ -175,8 +180,7 @@ export interface GithubAuthState {
 /**
  * The one GitHub sign-in of this machine (not graph-scoped), kept in the keychain.
  */
-export interface GithubAuthService {
-  getState: () => GithubAuthState
+export interface GithubAuthService extends Store<GithubAuthState> {
   /**
    * The stored credential, or `null` when absent or unreadable (re-connect). Updates the state.
    */
@@ -190,15 +194,16 @@ export interface GithubAuthService {
    */
   clear(): Promise<void>
   /**
-   * Called after the state changes.
-   */
-  subscribe: (listener: () => void) => Unlisten
-  /**
    * The token for git/API calls, silently refreshing app tokens near expiry.
    * `null` means not connected — or the refresh token lapsed and the user must
    * reconnect.
    */
   getToken(): Promise<string | null>
+  /**
+   * The stored token without a refresh: `undefined` when an app token
+   * expires within a minute, `null` when none is stored.
+   */
+  peekToken(): Promise<string | null | undefined>
   /**
    * Begin the device flow: returns the code to show + where the user enters it.
    */
@@ -243,8 +248,10 @@ export interface GithubAuthServiceDeps {
 
 class GithubAuthServiceImpl implements GithubAuthService {
   readonly #deps: GithubAuthServiceDeps
-  readonly #listeners = new Set<() => void>()
-  #state: GithubAuthState = { connected: null }
+  readonly #state = new WritableStore<GithubAuthState>(
+    { connected: null },
+    (a, b) => a.connected === b.connected,
+  )
   // Bumped by every save and clear, so a read that started before one does not
   // overwrite its answer.
   #writes = 0
@@ -253,7 +260,8 @@ class GithubAuthServiceImpl implements GithubAuthService {
     this.#deps = deps
   }
 
-  readonly getState = (): GithubAuthState => this.#state
+  readonly get = this.#state.get
+  readonly subscribe = this.#state.subscribe
 
   async load(): Promise<GithubAuth | null> {
     const before = this.#writes
@@ -276,17 +284,6 @@ class GithubAuthServiceImpl implements GithubAuthService {
     this.#setConnected(false)
   }
 
-  readonly subscribe = (listener: () => void): Unlisten => {
-    // Wrapped for identity, so one function added twice detaches independently.
-    const deliver = (): void => {
-      listener()
-    }
-    this.#listeners.add(deliver)
-    return () => {
-      this.#listeners.delete(deliver)
-    }
-  }
-
   async getToken(): Promise<string | null> {
     const { clock } = this.#deps
     const auth = await this.#readStored()
@@ -306,6 +303,17 @@ class GithubAuthServiceImpl implements GithubAuthService {
     // A refresh keeps the machine connected, so subscribers are not notified.
     await this.#store(refreshed)
     return refreshed.kind === 'pat' ? refreshed.token : refreshed.accessToken
+  }
+
+  async peekToken(): Promise<string | null | undefined> {
+    const auth = await this.#readStored()
+    if (auth === null) {
+      return null
+    }
+    if (auth.kind === 'app' && this.#deps.clock.now() >= auth.expiresAt - PEEK_MARGIN_MS) {
+      return undefined
+    }
+    return usableToken(auth)
   }
 
   async deviceFlowStart(clientId: string = GITHUB_APP_CLIENT_ID): Promise<DeviceFlowStart> {
@@ -456,18 +464,8 @@ class GithubAuthServiceImpl implements GithubAuthService {
     }
   }
 
-  #notify(): void {
-    for (const listener of this.#listeners) {
-      listener()
-    }
-  }
-
   #setConnected(connected: boolean): void {
-    if (this.#state.connected === connected) {
-      return
-    }
-    this.#state = { connected }
-    this.#notify()
+    this.#state.set({ connected })
   }
 
   async #store(auth: GithubAuth): Promise<void> {

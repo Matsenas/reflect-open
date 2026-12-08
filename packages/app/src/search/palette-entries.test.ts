@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Command } from '../commands/command-service.ts'
+import type { Command } from '../commands/app-commands.ts'
 import type { WikiSuggestion } from '@reflect/core'
 import { buildPaletteSections, type PaletteHit } from './palette-entries.ts'
 
@@ -15,13 +15,15 @@ function hit(
   return { path, title, snippet, dailyDate }
 }
 const COMMANDS: Command[] = [
-  { id: 'nav.today', title: 'Go to today', keywords: ['daily'], run: () => {} },
-  { id: 'theme.toggle', title: 'Toggle theme', keywords: ['dark'], run: () => {} },
+  { id: 'nav.today', title: 'Go to today', keywords: ['daily'] },
+  { id: 'theme.toggle', title: 'Toggle theme', keywords: ['dark'] },
 ]
 
 /** Defaults for the common case; tests override what they exercise. */
 function sections(
-  overrides: Partial<Parameters<typeof buildPaletteSections<Command>>[0]> & { query: string },
+  overrides: Partial<Parameters<typeof buildPaletteSections<Command>>[0]> & {
+    query: string
+  },
 ) {
   return buildPaletteSections<Command>({
     dataQuery: overrides.query,

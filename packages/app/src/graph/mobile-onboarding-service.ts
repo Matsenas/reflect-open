@@ -1,8 +1,10 @@
+import { isShallowEqual, noop } from '@ocavue/utils'
 import {
   DEFAULT_GRAPH_NAME,
   errorMessage,
   graphNameFromRoot,
   isMobilePlatform,
+  WritableStore,
   type ActivityPort,
   type ClockService,
   type GraphSessionService,
@@ -13,6 +15,7 @@ import {
   type PlatformFacts,
   type SettingsLoadOutcome,
   type SettingsService,
+  type Store,
   type TimerHandle,
   type Unlisten,
 } from '@reflect/core'
@@ -96,9 +99,7 @@ export interface MobileOnboardingState {
  * persisted, with absolute paths derived fresh every launch. Members are
  * function properties so surfaces can pass them around unbound.
  */
-export interface MobileOnboardingService {
-  getState: () => MobileOnboardingState
-  subscribe: (listener: () => void) => Unlisten
+export interface MobileOnboardingService extends Store<MobileOnboardingState> {
   /**
    * Boot-time head start for the storage resolve (idempotent). Resolving the
    * iCloud container (`URLForUbiquityContainerIdentifier` plus the graph
@@ -146,27 +147,24 @@ export interface MobileOnboardingServiceDeps {
 
 class MobileOnboardingServiceImpl implements MobileOnboardingService {
   readonly #deps: MobileOnboardingServiceDeps
-  readonly #listeners = new Set<() => void>()
-  #state: MobileOnboardingState = {
-    needsOnboarding: false,
-    storageInfo: null,
-    resolving: false,
-    kind: null,
-  }
+  readonly #state = new WritableStore<MobileOnboardingState>(
+    {
+      needsOnboarding: false,
+      storageInfo: null,
+      resolving: false,
+      kind: null,
+    },
+    isShallowEqual,
+  )
   #warmed: Promise<MobileStorageInfo> | null = null
 
   constructor(deps: MobileOnboardingServiceDeps) {
     this.#deps = deps
   }
 
-  readonly getState = (): MobileOnboardingState => this.#state
+  readonly get = this.#state.get
 
-  readonly subscribe = (listener: () => void): Unlisten => {
-    this.#listeners.add(listener)
-    return () => {
-      this.#listeners.delete(listener)
-    }
-  }
+  readonly subscribe = this.#state.subscribe
 
   /**
    * Rejections are handled by whoever takes the promise; the guard here only
@@ -175,7 +173,7 @@ class MobileOnboardingServiceImpl implements MobileOnboardingService {
   warm(): void {
     if (this.#warmed === null) {
       this.#warmed = this.#deps.mobileStorage.resolve()
-      this.#warmed.catch(() => {})
+      this.#warmed.catch(noop)
     }
   }
 
@@ -197,7 +195,7 @@ class MobileOnboardingServiceImpl implements MobileOnboardingService {
       logger,
     } = this.#deps
     if (!isMobilePlatform(platform.appPlatform)) {
-      return () => {}
+      return noop
     }
     let active = true
     let retryTimer: TimerHandle | undefined
@@ -208,7 +206,7 @@ class MobileOnboardingServiceImpl implements MobileOnboardingService {
     // Every consumer below attaches its own handlers; this catch only
     // silences the paths that never do.
     const storagePromise = this.#takeWarm() ?? mobileStorage.resolve()
-    storagePromise.catch(() => {})
+    storagePromise.catch(noop)
     // Fill the storage info once the container resolves — background only.
     // The early-started promise can hit a transient failure the old
     // call-at-this-point wouldn't have; one fresh retry covers that.
@@ -266,14 +264,13 @@ class MobileOnboardingServiceImpl implements MobileOnboardingService {
             // Show onboarding immediately. The sandbox root resolves in
             // milliseconds and unlocks the on-device choice; the iCloud
             // section renders as pending until the container resolves.
-            this.#setState({ needsOnboarding: true })
+            this.#setState({ needsOnboarding: true, resolving: true })
             graphSession.park(null)
-            this.#setState({ resolving: true })
             void mobileStorage.resolveLocal().then(
               (localRoot) => {
                 if (active) {
                   this.#setState({
-                    storageInfo: this.#state.storageInfo ?? {
+                    storageInfo: this.#state.get().storageInfo ?? {
                       localRoot,
                       icloudDocumentsRoot: null,
                       icloudGraphRoots: [],
@@ -281,9 +278,8 @@ class MobileOnboardingServiceImpl implements MobileOnboardingService {
                   })
                 }
               },
-              () => {
-                // Non-fatal: the full resolve below carries the local root too.
-              },
+              // Non-fatal: the full resolve below carries the local root too.
+              noop,
             )
             const resolveWithRetries = (
               attempt: number,
@@ -370,7 +366,7 @@ class MobileOnboardingServiceImpl implements MobileOnboardingService {
 
   async completeOnboarding(kind: MobileStorageKind, chosenRoot?: string): Promise<void> {
     const { mobileStorage, settings: settingsService, graphSession } = this.#deps
-    const storageInfo = this.#state.storageInfo
+    const storageInfo = this.#state.get().storageInfo
     // An explicit root comes from the onboarding graph list or the settings
     // switcher (open THIS container graph / create one with this name);
     // without one, fall back to the kind's default root — the local path
@@ -415,10 +411,7 @@ class MobileOnboardingServiceImpl implements MobileOnboardingService {
   }
 
   #setState(patch: Partial<MobileOnboardingState>): void {
-    this.#state = { ...this.#state, ...patch }
-    for (const listener of this.#listeners) {
-      listener()
-    }
+    this.#state.set({ ...this.#state.get(), ...patch })
   }
 
   /**

@@ -13,8 +13,8 @@ the change ends.
 | Kind | Example | Where it lives | Long-term goal |
 | --- | --- | --- | --- |
 | **General improvement** | Note aliases, the iCloud sync fix | Built against upstream first, mirrored unchanged into the fork | Upstream merges it and the fork stops carrying it |
-| **Fork-only feature** | Task buckets, a calendar tab | New modules (`apps/desktop/src/features/<name>/`, a new `packages/<name>`, a new plugin), with small hooks into upstream files | Stays in the fork, kept easy to merge |
-| **Fork identity and config** | App name and ID, updater, version marker | Overlays (`apps/desktop/src-tauri/tauri.fork.conf.json`, the fork section of `AGENTS.md`) | Never edits upstream-owned files |
+| **Fork-only feature** | Task buckets, a calendar tab | New modules (`apps/web/src/features/<name>/`, a new `packages/<name>`, a new plugin), with small hooks into upstream files | Stays in the fork, kept easy to merge |
+| **Fork identity and config** | App name and ID, updater, version marker | Overlays (`apps/tauri/tauri.fork.conf.json`, the fork section of `AGENTS.md`) | Never edits upstream-owned files |
 
 ## Changes
 

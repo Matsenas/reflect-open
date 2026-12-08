@@ -10,6 +10,7 @@ import type { IndexQueryService } from '../indexing/index-query-service.ts'
 import type { Unlisten } from '../unlisten.ts'
 import type { DeepLinkPlace } from './deep-link.ts'
 import { parseDeepLink } from './deep-link-parse.ts'
+import { noop } from '@ocavue/utils'
 
 /**
 
@@ -34,7 +35,7 @@ export interface DeepLinkSource {
  */
 export function createNoDeepLinkSource(): DeepLinkSource {
   return {
-    onOpenUrl: () => Promise.resolve(() => {}),
+    onOpenUrl: () => Promise.resolve(noop),
     getCurrent: () => Promise.resolve(null),
   }
 }
@@ -197,8 +198,7 @@ class DeepLinkIntakeServiceImpl implements DeepLinkIntakeService {
   async resolve(url: string, options?: DeepLinkResolveOptions): Promise<DeepLinkTarget> {
     const { indexQuery, captureInbox, progress, id, clock, graphSession } = this.#deps
     const isStale = options?.isStale
-    const session =
-      options?.session === undefined ? graphSession.getState().session : options.session
+    const session = options?.session === undefined ? graphSession.get().session : options.session
     const link = parseDeepLink(url)
     if (link === null) {
       progress.fail('Opening link', `Unrecognized link: ${truncate(url)}`)

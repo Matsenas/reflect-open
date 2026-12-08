@@ -1,7 +1,7 @@
 //! End-to-end tests: run the real `reflect` binary against fixture graphs.
 //! Index fixtures are built with the shared `reflect-index-schema` migrations
 //! plus direct row inserts that mirror the desktop's `apply_note` write path
-//! (`apps/desktop/src-tauri/src/db/write.rs`), so the CLI is tested against
+//! (`crates/index/src/write.rs`), so the CLI is tested against
 //! the schema the app actually writes.
 
 use std::fs;
@@ -12,9 +12,9 @@ use rusqlite::params;
 use tempfile::TempDir;
 
 use reflect_cli::hash::hash_content;
-use reflect_cli::keys::fold_key;
 use reflect_cli::note_file::parse_note_meta;
 use reflect_cli::paths::{daily_path, today_date};
+use reflect_index::text::keys::fold_key;
 
 /// `note_claims.tier` values (the desktop's `claim_tier`): lower wins.
 const TIER_DAILY_DATE: i64 = 1;

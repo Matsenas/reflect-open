@@ -1,21 +1,56 @@
-//! Cross-module index tests: most exercise the write path and the query bridge
-//! together against a migrated in-memory database, the same shape the commands
+//! Cross-module index tests: most exercise the write path and the read
+//! queries together against a migrated in-memory database, the same shape the commands
 //! compose at runtime.
 
+use expect_test::{Expect, expect};
 use reflect_index_schema::LATEST_SCHEMA_VERSION;
+use reflect_types::{
+    ChatConversation, ChatMessageRow, EmbeddedChunk, IndexedAlias, IndexedClaim, IndexedEmail,
+    IndexedLink, IndexedNote, IndexedTag, IndexedTask, LinkKind, MovedNoteAddress, NoteKind,
+    TagFacet, VisitedNote,
+};
 use rusqlite::Connection;
+use sea_query::{QueryStatementWriter, SqliteQueryBuilder};
 use serde_json::Value;
 
-use super::chat_write::{ChatConversation, ChatMessageRow, delete_conversation, save_message};
+use super::chat_write::{delete_conversation, save_message};
 use super::connections::{migrate, migrate_to, open_in_memory, open_index_at, validate_migrations};
-use super::embed_write::{EmbeddedChunk, apply_chunks, remove_chunks};
+use super::embed_write::{apply_chunks, remove_chunks};
 use super::query::run_query;
-use super::scan::scan_reconcile;
-use super::write::{
-    IndexedAlias, IndexedClaim, IndexedEmail, IndexedLink, IndexedNote, IndexedTag, IndexedTask,
-    MovedNoteAddress, apply_note, claim_tier, clear_index, move_note, touch_note,
+use super::read::assets::note_paths;
+use super::read::backlinks::{
+    backlinks, page as backlink_page, page_positions_query, page_sources_query,
 };
+use super::read::chat::{conversations, messages};
+use super::read::daily::{dates_in_range, notes_in_range};
+use super::read::embed::chunk_hashes;
+use super::read::embed::{related_chunks, semantic_chunks};
+use super::read::lists::{
+    list_notes, list_notes_query, list_tags_query, note_tags, recent_notes, recent_notes_query,
+};
+use super::read::meta::meta;
+use super::read::notes::privacy;
+use super::read::notes::{
+    embeddable_paths, file_facts, note as note_row, note_ids, path_taken, person_owners,
+    pinned_notes, random_note, resolve_target, templates,
+};
+use super::read::search::{RankedOptions, ranked_query, ranked_query_plan, recall_query, search};
+use super::read::stats::graph_stats;
+use super::read::suggest::{
+    key_winners, tags as suggest_tags, tags_query, title_candidates_query, wiki_candidates,
+    winning_aliases,
+};
+use super::read::tasks::tasks;
+use super::read::visits::visited_notes;
+use super::read::wiki::{
+    address_note, claim_match, link_sources, notes_by_path_key, path_link_sources, resolve,
+};
+use super::scan::scan_reconcile;
+use super::text::fts::build_fts_match;
+use super::visit_write::record;
+use super::write::{apply_note, claim_tier, clear_index, move_note, touch_note};
 use super::{Applied, FileIndexConnections, IndexConnections, IndexSession};
+use reflect_types::{BacklinkSourceCursor, SearchRequest};
 
 fn migrated() -> Connection {
     // Registers sqlite-vec before migrating — the 0002 migration creates a
@@ -52,7 +87,7 @@ fn note(path: &str, title: &str, links: Vec<IndexedLink>) -> IndexedNote {
         title: title.to_string(),
         title_key: title.to_lowercase(),
         path_key: path.to_lowercase(),
-        kind: "note".to_string(),
+        kind: NoteKind::Note,
         daily_date: None,
         is_private: false,
         is_pinned: false,
@@ -77,7 +112,7 @@ fn note(path: &str, title: &str, links: Vec<IndexedLink>) -> IndexedNote {
 
 fn wiki(target: &str) -> IndexedLink {
     IndexedLink {
-        kind: "wiki".to_string(),
+        kind: LinkKind::Wiki,
         target_raw: target.to_string(),
         target_key: target.to_lowercase(),
         target_path_key: None,
@@ -88,9 +123,9 @@ fn wiki(target: &str) -> IndexedLink {
 }
 
 /// A link that names an exact file (`[[Projects/Plan]]` or `[x](./plan.md)`).
-fn path_link(kind: &str, target_raw: &str, target_path_key: &str) -> IndexedLink {
+fn path_link(kind: LinkKind, target_raw: &str, target_path_key: &str) -> IndexedLink {
     IndexedLink {
-        kind: kind.to_string(),
+        kind,
         target_raw: target_raw.to_string(),
         target_key: target_raw.to_lowercase(),
         target_path_key: Some(target_path_key.to_string()),
@@ -116,7 +151,7 @@ fn aliased_note(path: &str, title: &str, alias: &str) -> IndexedNote {
 
 fn daily_note(path: &str, date: &str) -> IndexedNote {
     let mut indexed = note(path, date, vec![]);
-    indexed.kind = "daily".to_string();
+    indexed.kind = NoteKind::Daily;
     indexed.daily_date = Some(date.to_string());
     let mut claims = Vec::new();
     push_claim(&mut claims, date, claim_tier::DAILY_DATE);
@@ -500,7 +535,7 @@ fn alias_collisions_choose_the_first_path_for_backlinks() {
 fn templates_are_invisible_to_backlink_resolution() {
     let conn = migrated();
     let mut template = note("templates/journal.md", "Journal", vec![wiki("Target")]);
-    template.kind = "template".to_string();
+    template.kind = NoteKind::Template;
     template.claims = vec![];
     apply_note(&conn, &template).unwrap();
     apply_note(&conn, &note("notes/target.md", "Target", vec![])).unwrap();
@@ -595,10 +630,12 @@ fn pinned_migration_drops_stale_note_rows_for_reindex() {
         assert_eq!(count, 0, "{table} should be wiped for the re-index");
     }
     // Bookkeeping outlives the wipe (same contract as index_clear).
-    let meta: i64 = conn
-        .query_row("SELECT count(*) FROM index_meta", [], |row| row.get(0))
+    let meta: String = conn
+        .query_row("SELECT value FROM index_meta WHERE key = 'k'", [], |row| {
+            row.get(0)
+        })
         .unwrap();
-    assert_eq!(meta, 1);
+    assert_eq!(meta, "v");
 }
 
 #[test]
@@ -662,12 +699,12 @@ fn reapplying_a_note_replaces_its_rows() {
 fn has_content_lands_on_the_notes_row_and_is_queryable() {
     let conn = migrated();
     let mut blank = note("daily/2026-06-02.md", "2026-06-02", vec![]);
-    blank.kind = "daily".to_string();
+    blank.kind = NoteKind::Daily;
     blank.daily_date = Some("2026-06-02".to_string());
     blank.has_content = false;
     apply_note(&conn, &blank).unwrap();
     let mut written = note("daily/2026-06-01.md", "2026-06-01", vec![]);
-    written.kind = "daily".to_string();
+    written.kind = NoteKind::Daily;
     written.daily_date = Some("2026-06-01".to_string());
     apply_note(&conn, &written).unwrap();
 
@@ -786,49 +823,10 @@ fn fts_matches_indexed_body() {
 }
 
 #[test]
-fn db_query_rejects_mutating_statements() {
+fn run_query_rejects_mutating_statements() {
     let conn = migrated();
     assert!(run_query(&conn, "DELETE FROM notes", &[]).is_err());
     assert!(run_query(&conn, "SELECT count(*) FROM notes", &[]).is_ok());
-}
-
-#[test]
-fn read_bridge_refuses_attach_and_pragma() {
-    // `Statement::readonly()` alone treats ATTACH/DETACH and connection-state
-    // PRAGMAs as "read only", but neither reads *our* projection: an ATTACH
-    // would let a caller open and SELECT from an arbitrary SQLite file on disk
-    // (exfiltration), and `PRAGMA foreign_keys = OFF` would disable the cascades
-    // the write path depends on. The read bridge's authorizer denies both at
-    // prepare time (see `query::read_only_authorization`).
-    let conn = migrated();
-    let secret = tempfile::tempdir().expect("tempdir");
-    let secret_db = secret.path().join("secret.sqlite");
-    {
-        let other = Connection::open(&secret_db).expect("open secret db");
-        other
-            .execute_batch("CREATE TABLE secret(x); INSERT INTO secret(x) VALUES ('exfiltrated');")
-            .expect("seed secret");
-    }
-    let attach = format!("ATTACH DATABASE '{}' AS evil", secret_db.display());
-    assert!(
-        run_query(&conn, &attach, &[]).is_err(),
-        "read bridge must refuse ATTACH"
-    );
-    assert!(
-        run_query(&conn, "PRAGMA foreign_keys = OFF", &[]).is_err(),
-        "read bridge must refuse PRAGMA"
-    );
-
-    // The guard is scoped per call and never blocks a legitimate read: indexing
-    // a note and reading it back (incl. an FTS MATCH) still works afterwards.
-    apply_note(&conn, &note("notes/a.md", "Quick", vec![])).unwrap();
-    let rows = run_query(
-        &conn,
-        "SELECT path FROM search_fts WHERE search_fts MATCH ?1",
-        &[Value::from("quick")],
-    )
-    .unwrap();
-    assert_eq!(rows.len(), 1);
 }
 
 #[test]
@@ -922,7 +920,7 @@ fn open_tasks_read_includes_private_notes_and_excludes_completed() {
     // INCLUDED (the Tasks view is a local-only surface, like local search).
     let conn = migrated();
     let mut public = note("daily/2026-06-10.md", "A", vec![]);
-    public.kind = "daily".to_string();
+    public.kind = NoteKind::Daily;
     public.daily_date = Some("2026-06-10".to_string());
     public.tasks = vec![task(2, "open a", false)];
     apply_note(&conn, &public).unwrap();
@@ -1048,10 +1046,12 @@ fn kind_invariant_migration_wipes_the_projection_for_reindex() {
         assert_eq!(count, 0, "{table} should be wiped for the re-index");
     }
     // Bookkeeping outlives the wipe (same contract as index_clear).
-    let meta: i64 = conn
-        .query_row("SELECT count(*) FROM index_meta", [], |row| row.get(0))
+    let meta: String = conn
+        .query_row("SELECT value FROM index_meta WHERE key = 'k'", [], |row| {
+            row.get(0)
+        })
         .unwrap();
-    assert_eq!(meta, 1);
+    assert_eq!(meta, "v");
 
     // Every notes index came back with the recreated table.
     for index in [
@@ -1311,7 +1311,7 @@ fn knn_query_returns_nearest_chunk_first() {
             .collect::<Vec<_>>()
             .join(",")
     );
-    // The same shape the frontend uses through read-only db_query.
+    // The shape of the search query.
     let rows = run_query(
         &conn,
         "SELECT c.note_path FROM embedding_vectors v
@@ -1433,7 +1433,7 @@ fn cosine_migration_preserves_stored_vectors() {
 
 #[test]
 fn stored_vectors_round_trip_through_vec_to_json() {
-    // relatedNotes (TS) seeds KNN with `vec_to_json(embedding)` via db_query;
+    // `related_chunks` seeds KNN with `vec_to_json(embedding)`;
     // pin the function name + shape against the real extension.
     let conn = migrated();
     index_note(&conn, "notes/a.md");
@@ -1877,7 +1877,11 @@ fn a_path_link_backlinks_to_exactly_that_file() {
         &note(
             "Journal.md",
             "Journal",
-            vec![path_link("wiki", "Projects/Plan", "projects/plan.md")],
+            vec![path_link(
+                LinkKind::Wiki,
+                "Projects/Plan",
+                "projects/plan.md",
+            )],
         ),
     )
     .unwrap();
@@ -1900,7 +1904,7 @@ fn a_markdown_link_backlinks_through_its_path_key() {
         &note(
             "Projects/Journal.md",
             "Journal",
-            vec![path_link("md", "./Plan.md", "projects/plan.md")],
+            vec![path_link(LinkKind::Md, "./Plan.md", "projects/plan.md")],
         ),
     )
     .unwrap();
@@ -1923,7 +1927,7 @@ fn a_path_link_to_a_missing_file_produces_no_backlink() {
         &note(
             "Journal.md",
             "Journal",
-            vec![path_link("wiki", "Gone/Plan", "gone/plan.md")],
+            vec![path_link(LinkKind::Wiki, "Gone/Plan", "gone/plan.md")],
         ),
     )
     .unwrap();
@@ -1975,7 +1979,9 @@ fn file_session(root: &std::path::Path) -> (IndexSession, u64) {
 fn note_count(session: &IndexSession) -> Value {
     let requested = session.read_generation().unwrap();
     let rows = session
-        .query(requested, "SELECT count(*) AS n FROM notes", &[])
+        .read(requested, |conn| {
+            run_query(conn, "SELECT count(*) AS n FROM notes", &[])
+        })
         .expect("count");
     rows[0]["n"].clone()
 }
@@ -2032,6 +2038,10 @@ fn stale_generation_writes_are_dropped_end_to_end() {
     assert_eq!(session.remove(stale, "notes/a.md").unwrap(), Applied::Stale);
     assert_eq!(note_count(&session), Value::from(1));
     assert_eq!(
+        session.record_visit(stale, "notes/a.md", 1).unwrap(),
+        Applied::Stale
+    );
+    assert_eq!(
         session
             .apply(fresh, &[note("notes/b.md", "B", vec![])])
             .unwrap(),
@@ -2043,7 +2053,9 @@ fn stale_generation_writes_are_dropped_end_to_end() {
     // (and upsert — the projection-version stamp is written after every rebuild).
     let meta = || {
         session
-            .query(fresh, "SELECT value FROM index_meta WHERE key = 'k'", &[])
+            .read(fresh, |conn| {
+                run_query(conn, "SELECT value FROM index_meta WHERE key = 'k'", &[])
+            })
             .expect("meta")
     };
     assert_eq!(
@@ -2073,7 +2085,9 @@ fn a_query_issued_before_a_reopen_errors_instead_of_crossing_graphs() {
         .open(graph_dir.path(), &FileIndexConnections)
         .expect("reopen");
     let err = session
-        .query(requested, "SELECT count(*) AS n FROM notes", &[])
+        .read(requested, |conn| {
+            run_query(conn, "SELECT count(*) AS n FROM notes", &[])
+        })
         .expect_err("stale query");
     assert_eq!(err.message(), "index reopened during query");
 }
@@ -2170,4 +2184,1380 @@ fn a_failed_reader_open_unbinds_the_writer() {
         .apply(1, &[note("notes/a.md", "A", vec![])])
         .expect_err("no index");
     assert_eq!(err.message(), "No graph is open");
+}
+
+fn tagged_note(path: &str, title: &str, tags: &[&str]) -> IndexedNote {
+    let mut tagged = note(path, title, vec![]);
+    tagged.tags = tags
+        .iter()
+        .map(|tag| IndexedTag {
+            tag: tag.to_string(),
+            tag_key: tag.to_lowercase(),
+        })
+        .collect();
+    tagged
+}
+
+#[test]
+fn meta_reads_one_key() {
+    let conn = migrated();
+    conn.execute("INSERT INTO index_meta(key, value) VALUES('k', 'v')", [])
+        .unwrap();
+
+    assert_eq!(meta(&conn, "k").unwrap(), Some("v".to_string()));
+    assert_eq!(meta(&conn, "missing").unwrap(), None);
+}
+
+#[test]
+fn graph_stats_skip_private_notes_and_cap_the_tags() {
+    let conn = migrated();
+    apply_note(&conn, &tagged_note("notes/a.md", "A", &["Book", "idea"])).unwrap();
+    apply_note(&conn, &tagged_note("notes/b.md", "B", &["book"])).unwrap();
+    let mut secret = tagged_note("notes/secret.md", "Secret", &["hidden"]);
+    secret.is_private = true;
+    apply_note(&conn, &secret).unwrap();
+    apply_note(&conn, &daily_note("daily/2026-01-02.md", "2026-01-02")).unwrap();
+    apply_note(&conn, &daily_note("daily/2026-03-04.md", "2026-03-04")).unwrap();
+
+    let stats = graph_stats(&conn, 1).unwrap();
+    assert_eq!(stats.note_count, 2);
+    assert_eq!(stats.daily_note_count, 2);
+    assert_eq!(stats.earliest_daily_date.as_deref(), Some("2026-01-02"));
+    assert_eq!(stats.latest_daily_date.as_deref(), Some("2026-03-04"));
+    assert_eq!(
+        stats.tags,
+        [TagFacet {
+            tag: "Book".to_string(),
+            count: 2
+        }]
+    );
+    assert!(stats.tags_truncated);
+
+    let all = graph_stats(&conn, 2).unwrap();
+    assert_eq!(all.tags.len(), 2);
+    assert!(!all.tags_truncated);
+}
+
+#[test]
+fn read_runs_on_the_single_connection_of_a_host_without_a_reader() {
+    struct OneConnection;
+
+    impl IndexConnections for OneConnection {
+        fn open_writer(&self, _root: &std::path::Path) -> reflect_types::AppResult<Connection> {
+            Ok(migrated())
+        }
+
+        fn open_reader(
+            &self,
+            _root: &std::path::Path,
+        ) -> reflect_types::AppResult<Option<Connection>> {
+            Ok(None)
+        }
+    }
+
+    let session = IndexSession::new();
+    let generation = session
+        .open(std::path::Path::new("/memory"), &OneConnection)
+        .unwrap();
+    session.set_meta(generation, "k", "v").unwrap();
+
+    let value = session.read(generation, |conn| meta(conn, "k")).unwrap();
+    assert_eq!(value, Some("v".to_string()));
+    let stale = session.read(generation + 1, |conn| meta(conn, "k"));
+    assert_eq!(stale.unwrap_err().message(), "index reopened during query");
+}
+
+#[test]
+fn daily_reads_keep_the_range_and_skip_empty_and_private_days() {
+    let conn = migrated();
+    let mut empty = daily_note("daily/2026-06-02.md", "2026-06-02");
+    empty.has_content = false;
+    let mut secret = daily_note("daily/2026-06-03.md", "2026-06-03");
+    secret.is_private = true;
+    for daily in [
+        daily_note("daily/2026-05-31.md", "2026-05-31"),
+        daily_note("daily/2026-06-01.md", "2026-06-01"),
+        empty,
+        secret,
+        daily_note("daily/2026-06-30.md", "2026-06-30"),
+    ] {
+        apply_note(&conn, &daily).unwrap();
+    }
+
+    assert_eq!(
+        dates_in_range(&conn, "2026-06-01", "2026-06-30").unwrap(),
+        ["2026-06-01", "2026-06-03", "2026-06-30"]
+    );
+    let dates = |limit| -> Vec<String> {
+        notes_in_range(&conn, "2026-06-01", "2026-06-30", limit)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.daily_date)
+            .collect()
+    };
+    assert_eq!(dates(10), ["2026-06-30", "2026-06-02", "2026-06-01"]);
+    assert_eq!(dates(1), ["2026-06-30"]);
+}
+
+#[test]
+fn chat_reads_order_conversations_by_activity_and_messages_by_seq() {
+    let conn = migrated();
+    let mut newer = conversation("c2");
+    newer.updated_ms = 3_000;
+    save_message(&conn, &conversation("c1"), &chat_message("m1", "c1")).unwrap();
+    save_message(&conn, &newer, &chat_message("m2", "c2")).unwrap();
+    save_message(&conn, &conversation("c1"), &chat_message("m0", "c1")).unwrap();
+
+    let ids = |limit| -> Vec<String> {
+        conversations(&conn, limit)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.id)
+            .collect()
+    };
+    assert_eq!(ids(10), ["c2", "c1"]);
+    assert_eq!(ids(1), ["c2"]);
+    assert_eq!(
+        messages(&conn, "c1").unwrap(),
+        [chat_message("m1", "c1"), chat_message("m0", "c1")]
+    );
+    assert_eq!(messages(&conn, "missing").unwrap(), []);
+}
+
+#[test]
+fn note_reads_map_flags_and_order_pins_and_templates() {
+    let conn = migrated();
+    let mut secret = note("notes/secret.md", "Secret", vec![]);
+    secret.is_private = true;
+    secret.gist_url = Some("https://gist.example/1".to_string());
+    secret.gist_stale = true;
+    let mut first = note("notes/first.md", "Zebra", vec![]);
+    first.is_pinned = true;
+    first.pinned_order = Some(1.0);
+    let mut unordered_b = note("notes/b.md", "Beta", vec![]);
+    unordered_b.is_pinned = true;
+    let mut unordered_a = note("notes/a.md", "Alpha", vec![]);
+    unordered_a.is_pinned = true;
+    let mut template_b = note("templates/b.md", "Weekly", vec![]);
+    template_b.kind = NoteKind::Template;
+    template_b.is_pinned = true;
+    let mut template_a = note("templates/a.md", "Daily", vec![]);
+    template_a.kind = NoteKind::Template;
+    for indexed in [
+        &secret,
+        &first,
+        &unordered_b,
+        &unordered_a,
+        &template_b,
+        &template_a,
+    ] {
+        apply_note(&conn, indexed).unwrap();
+    }
+
+    let row = note_row(&conn, "notes/secret.md").unwrap().unwrap();
+    assert!(row.is_private && row.gist_stale);
+    assert_eq!(row.gist_url.as_deref(), Some("https://gist.example/1"));
+    assert_eq!(note_row(&conn, "notes/missing.md").unwrap(), None);
+
+    let pinned: Vec<String> = pinned_notes(&conn)
+        .unwrap()
+        .into_iter()
+        .map(|pinned| pinned.path)
+        .collect();
+    assert_eq!(pinned, ["notes/first.md", "notes/a.md", "notes/b.md"]);
+    let listed: Vec<String> = templates(&conn)
+        .unwrap()
+        .into_iter()
+        .map(|template| template.path)
+        .collect();
+    assert_eq!(listed, ["templates/a.md", "templates/b.md"]);
+}
+
+#[test]
+fn list_reads_take_any_number_of_paths() {
+    let conn = migrated();
+    let mut with_id = note("notes/a.md", "A", vec![]);
+    with_id.id = Some("one".to_string());
+    apply_note(&conn, &with_id).unwrap();
+    apply_note(&conn, &note("notes/b.md", "B", vec![])).unwrap();
+    let mut paths: Vec<String> = (0..2_000)
+        .map(|at| format!("notes/missing-{at}.md"))
+        .collect();
+    paths.push("notes/a.md".to_string());
+    paths.push("notes/b.md".to_string());
+
+    let mut ids = note_ids(&conn, &paths).unwrap();
+    ids.sort_by(|left, right| left.path.cmp(&right.path));
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[0].id.as_deref(), Some("one"));
+    assert_eq!(ids[1].id, None);
+    assert_eq!(file_facts(&conn, &paths).unwrap().len(), 2);
+    assert_eq!(file_facts(&conn, &[]).unwrap(), []);
+}
+
+#[test]
+fn resolve_target_tries_id_then_daily_then_path_title_alias() {
+    let conn = migrated();
+    assert_eq!(random_note(&conn).unwrap(), None);
+    let mut with_id = note("notes/renamed.md", "Renamed", vec![]);
+    with_id.id = Some("notes/plain.md".to_string());
+    apply_note(&conn, &with_id).unwrap();
+    apply_note(&conn, &note("notes/plain.md", "Plain", vec![])).unwrap();
+    apply_note(&conn, &aliased_note("notes/c.md", "Cee", "Nickname")).unwrap();
+    let resolve = |target: &str, daily: Option<&str>| {
+        resolve_target(
+            &conn,
+            target,
+            daily.map(String::from),
+            &target.to_lowercase(),
+        )
+        .unwrap()
+    };
+
+    // An id wins over the path of the same text.
+    assert_eq!(
+        resolve("notes/plain.md", None).as_deref(),
+        Some("notes/renamed.md")
+    );
+    assert_eq!(
+        resolve("2026-01-02", Some("daily/2026-01-02.md")).as_deref(),
+        Some("daily/2026-01-02.md")
+    );
+    assert_eq!(resolve("notes/c.md", None).as_deref(), Some("notes/c.md"));
+    assert_eq!(resolve("Plain", None).as_deref(), Some("notes/plain.md"));
+    assert_eq!(resolve("Nickname", None).as_deref(), Some("notes/c.md"));
+    assert_eq!(resolve("nothing", None), None);
+    assert!(random_note(&conn).unwrap().is_some());
+}
+
+#[test]
+fn owner_reads_find_notes_by_asset_and_by_person_email() {
+    let conn = migrated();
+    let mut person = tagged_note("notes/ada.md", "Ada", &["person"]);
+    person.emails = vec![IndexedEmail {
+        email: "Ada@Example.com".to_string(),
+        email_key: "ada@example.com".to_string(),
+    }];
+    person.assets = vec!["assets/photo.png".to_string()];
+    let mut untagged = note("notes/other.md", "Other", vec![]);
+    untagged.emails = vec![IndexedEmail {
+        email: "ada@example.com".to_string(),
+        email_key: "ada@example.com".to_string(),
+    }];
+    untagged.assets = vec!["photo.png".to_string()];
+    let mut template = note("templates/t.md", "T", vec![]);
+    template.kind = NoteKind::Template;
+    for indexed in [&person, &untagged, &template] {
+        apply_note(&conn, indexed).unwrap();
+    }
+    let keys = [
+        "ada@example.com".to_string(),
+        "nobody@example.com".to_string(),
+    ];
+
+    assert_eq!(
+        person_owners(&conn, &keys, "person").unwrap(),
+        ["notes/ada.md"]
+    );
+    assert_eq!(
+        person_owners(&conn, &[], "person").unwrap(),
+        Vec::<String>::new()
+    );
+    let mut owners = note_paths(
+        &conn,
+        &["assets/photo.png".to_string(), "photo.png".to_string()],
+    )
+    .unwrap();
+    owners.sort();
+    assert_eq!(owners, ["notes/ada.md", "notes/other.md"]);
+    assert!(path_taken(&conn, "notes/ada.md").unwrap());
+    assert!(!path_taken(&conn, "notes/free.md").unwrap());
+    assert_eq!(
+        embeddable_paths(&conn).unwrap(),
+        ["notes/ada.md", "notes/other.md"]
+    );
+    assert_eq!(chunk_hashes(&conn, "notes/ada.md").unwrap(), []);
+}
+
+#[test]
+fn note_lists_order_pins_first_and_attach_tags() {
+    let conn = migrated();
+    let mut old_pinned = tagged_note("notes/pinned.md", "Pinned", &["Zeta", "alpha"]);
+    old_pinned.is_pinned = true;
+    old_pinned.mtime = 1;
+    let mut newer = tagged_note("notes/newer.md", "Newer", &["alpha"]);
+    newer.mtime = 30;
+    let mut older = note("notes/older.md", "Older", vec![]);
+    older.mtime = 20;
+    let mut secret = tagged_note("notes/secret.md", "Secret", &["alpha"]);
+    secret.is_private = true;
+    secret.mtime = 40;
+    let mut daily = daily_note("daily/2026-01-02.md", "2026-01-02");
+    daily.tags = vec![IndexedTag {
+        tag: "Alpha".to_string(),
+        tag_key: "alpha".to_string(),
+    }];
+    daily.mtime = 10;
+    for indexed in [&old_pinned, &newer, &older, &secret, &daily] {
+        apply_note(&conn, indexed).unwrap();
+    }
+    let paths = |tag: Option<&str>| -> Vec<String> {
+        list_notes(&conn, tag)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect()
+    };
+
+    assert_eq!(
+        paths(None),
+        [
+            "notes/pinned.md",
+            "notes/secret.md",
+            "notes/newer.md",
+            "notes/older.md"
+        ]
+    );
+    // A tag also lists the daily notes that carry it.
+    assert_eq!(
+        paths(Some("alpha")),
+        [
+            "notes/pinned.md",
+            "notes/secret.md",
+            "notes/newer.md",
+            "daily/2026-01-02.md"
+        ]
+    );
+    assert_eq!(paths(Some("nothing")), Vec::<String>::new());
+    let all = list_notes(&conn, None).unwrap();
+    assert!(all[0].is_pinned);
+    assert_eq!(all[0].tags, ["alpha", "Zeta"]);
+    assert_eq!(all[3].tags, Vec::<String>::new());
+
+    let recent = |limit, tag: Option<&str>| -> Vec<String> {
+        recent_notes(&conn, limit, tag)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.path)
+            .collect()
+    };
+    assert_eq!(recent(2, None), ["notes/newer.md", "notes/older.md"]);
+    assert_eq!(
+        recent(5, Some("alpha")),
+        ["notes/newer.md", "notes/pinned.md"]
+    );
+
+    let facets: Vec<(String, u32)> = note_tags(&conn)
+        .unwrap()
+        .into_iter()
+        .map(|facet| (facet.tag, facet.count))
+        .collect();
+    assert_eq!(facets, [("alpha".to_string(), 3), ("Zeta".to_string(), 1)]);
+}
+
+#[test]
+fn tasks_split_by_checked_and_skip_templates() {
+    let conn = migrated();
+    let mut with_tasks = note("notes/a.md", "A", vec![]);
+    with_tasks.is_pinned = true;
+    with_tasks.tasks = vec![task(0, "open one", false), task(1, "done one", true)];
+    let mut template = note("templates/t.md", "T", vec![]);
+    template.kind = NoteKind::Template;
+    template.tasks = vec![task(0, "template task", false)];
+    apply_note(&conn, &with_tasks).unwrap();
+    apply_note(&conn, &template).unwrap();
+
+    let open = tasks(&conn, false).unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].markdown, "open one");
+    assert_eq!(open[0].note_title, "A");
+    assert!(open[0].is_pinned && !open[0].checked);
+    let done = tasks(&conn, true).unwrap();
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].markdown, "done one");
+}
+
+#[test]
+fn wiki_reads_resolve_keys_claims_and_link_sources() {
+    let conn = migrated();
+    apply_note(&conn, &note("notes/rust.md", "Rust", vec![])).unwrap();
+    apply_note(&conn, &aliased_note("notes/other.md", "Other", "Rust")).unwrap();
+    apply_note(&conn, &note("notes/a.md", "A", vec![wiki("Rust")])).unwrap();
+    apply_note(
+        &conn,
+        &note(
+            "notes/b.md",
+            "B",
+            vec![
+                wiki("Rust"),
+                path_link(LinkKind::Wiki, "notes/rust", "notes/rust.md"),
+            ],
+        ),
+    )
+    .unwrap();
+    let mut template = note("templates/t.md", "T", vec![]);
+    template.kind = NoteKind::Template;
+    apply_note(&conn, &template).unwrap();
+
+    // The title claims the key in a stronger tier than the alias.
+    assert_eq!(
+        resolve(&conn, "rust").unwrap().as_deref(),
+        Some("notes/rust.md")
+    );
+    assert_eq!(resolve(&conn, "missing").unwrap(), None);
+    let matched = claim_match(&conn, "rust").unwrap().unwrap();
+    assert_eq!(matched.tier, claim_tier::TITLE);
+    assert_eq!(matched.paths, ["notes/rust.md"]);
+    assert_eq!(claim_match(&conn, "missing").unwrap(), None);
+    assert_eq!(
+        notes_by_path_key(&conn, "notes/rust.md").unwrap(),
+        ["notes/rust.md"]
+    );
+    assert_eq!(
+        link_sources(&conn, "rust").unwrap(),
+        ["notes/a.md", "notes/b.md"]
+    );
+    assert_eq!(
+        path_link_sources(&conn, "notes/rust.md").unwrap(),
+        ["notes/b.md"]
+    );
+    let candidate = address_note(&conn, "notes/rust.md").unwrap().unwrap();
+    assert_eq!(
+        (candidate.title_key.as_str(), candidate.link_count),
+        ("rust", 0)
+    );
+    assert_eq!(address_note(&conn, "templates/t.md").unwrap(), None);
+}
+
+#[test]
+fn backlink_pages_run_newest_source_first_and_resume_after_a_cursor() {
+    let conn = migrated();
+    apply_note(&conn, &note("notes/target.md", "Target", vec![])).unwrap();
+    let mut daily = daily_note("daily/2026-03-01.md", "2026-03-01");
+    daily.links = vec![wiki("Target")];
+    apply_note(&conn, &daily).unwrap();
+    let mut twice = note(
+        "notes/twice.md",
+        "Twice",
+        vec![wiki("Target"), wiki("Target")],
+    );
+    twice.links[1].pos_from = 40;
+    twice.links[1].pos_to = 50;
+    apply_note(&conn, &twice).unwrap();
+    apply_note(&conn, &note("notes/once.md", "Once", vec![wiki("Target")])).unwrap();
+    // The two notes share one recency; the path breaks the tie.
+    conn.execute("UPDATE notes SET updated_at = 5000 WHERE kind = 'note'", [])
+        .unwrap();
+
+    let all = backlinks(&conn, "notes/target.md").unwrap();
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[0].source_path, "daily/2026-03-01.md");
+
+    let first = backlink_page(&conn, "notes/target.md", 2, None).unwrap();
+    let paths: Vec<&str> = first
+        .sources
+        .iter()
+        .map(|source| source.source_path.as_str())
+        .collect();
+    assert_eq!(paths, ["daily/2026-03-01.md", "notes/once.md"]);
+    assert_eq!(first.indexed_link_count, 4);
+    assert!(first.target_keys.contains(&"target".to_string()));
+    let cursor = first.next_cursor.unwrap();
+    assert_eq!(
+        (cursor.recency_ms, cursor.source_path.as_str()),
+        (5000, "notes/once.md")
+    );
+
+    let second = backlink_page(&conn, "notes/target.md", 2, Some(&cursor)).unwrap();
+    assert_eq!(second.sources.len(), 1);
+    assert_eq!(second.sources[0].source_path, "notes/twice.md");
+    assert_eq!(second.sources[0].positions.len(), 2);
+    assert_eq!(second.sources[0].positions[1], 40);
+    assert_eq!(second.next_cursor, None);
+
+    let unlimited = backlink_page(&conn, "notes/target.md", i64::MAX, None).unwrap();
+    assert_eq!(unlimited.sources.len(), 3);
+    assert_eq!(unlimited.next_cursor, None);
+    let none = backlink_page(&conn, "notes/missing.md", 5, None).unwrap();
+    assert_eq!((none.sources.len(), none.indexed_link_count), (0, 0));
+    // A page with no source still names the keys of its target.
+    apply_note(&conn, &note("notes/lonely.md", "Lonely", vec![])).unwrap();
+    let lonely = backlink_page(&conn, "notes/lonely.md", 5, None).unwrap();
+    assert!(lonely.sources.is_empty());
+    assert!(lonely.target_keys.contains(&"lonely".to_string()));
+    assert!(backlink_page(&conn, "notes/target.md", 0, None).is_err());
+}
+
+#[test]
+fn suggestions_rank_exact_titles_first_and_escape_like_wildcards() {
+    let conn = migrated();
+    apply_note(
+        &conn,
+        &tagged_note("notes/rust.md", "Rust", &["Lang", "100%"]),
+    )
+    .unwrap();
+    apply_note(
+        &conn,
+        &tagged_note("notes/rusty.md", "Rusty nail", &["lang"]),
+    )
+    .unwrap();
+    apply_note(&conn, &aliased_note("notes/crab.md", "Crab", "Rustacean")).unwrap();
+    apply_note(
+        &conn,
+        &note("notes/linker.md", "Linker", vec![wiki("Rusty nail")]),
+    )
+    .unwrap();
+    apply_note(&conn, &daily_note("daily/2026-01-02.md", "2026-01-02")).unwrap();
+    let mut template = note("templates/rust.md", "Rust template", vec![]);
+    template.kind = NoteKind::Template;
+    apply_note(&conn, &template).unwrap();
+
+    let found = wiki_candidates(&conn, "rust").unwrap();
+    let titles: Vec<&str> = found.titles.iter().map(|row| row.path.as_str()).collect();
+    // The exact title leads, though the other note has a link.
+    assert_eq!(titles, ["notes/rust.md", "notes/rusty.md"]);
+    assert_eq!(found.titles[1].link_count, 1);
+    assert_eq!(found.aliases.len(), 1);
+    assert_eq!(found.aliases[0].alias, "Rustacean");
+
+    // An empty key lists notes, without days and without aliases.
+    let unqueried = wiki_candidates(&conn, "").unwrap();
+    assert!(unqueried.titles.iter().all(|row| row.daily_date.is_none()));
+    assert_eq!(unqueried.titles.len(), 4);
+    assert_eq!(unqueried.aliases, []);
+    // `%` is a literal, not a wildcard.
+    assert_eq!(wiki_candidates(&conn, "%").unwrap().titles, []);
+
+    let names = |key: &str, limit| -> Vec<(String, u32)> {
+        suggest_tags(&conn, key, limit)
+            .unwrap()
+            .into_iter()
+            .map(|facet| (facet.tag, facet.count))
+            .collect()
+    };
+    assert_eq!(names("", 1), [("Lang".to_string(), 2)]);
+    assert_eq!(names("0%", 5), [("100%".to_string(), 1)]);
+    assert_eq!(names("_", 5), []);
+
+    let keys = [
+        "rust".to_string(),
+        "rustacean".to_string(),
+        "none".to_string(),
+    ];
+    let mut winners = key_winners(&conn, &keys).unwrap();
+    winners.sort_by(|left, right| left.key.cmp(&right.key));
+    let won: Vec<(&str, &str, i64)> = winners
+        .iter()
+        .map(|winner| {
+            (
+                winner.key.as_str(),
+                winner.path.as_str(),
+                winner.claim_count,
+            )
+        })
+        .collect();
+    assert_eq!(
+        won,
+        [
+            ("rust", "notes/rust.md", 1),
+            ("rustacean", "notes/crab.md", 1)
+        ]
+    );
+    let aliases = winning_aliases(&conn, &["notes/crab.md".to_string()]).unwrap();
+    assert_eq!(aliases.len(), 1);
+    assert_eq!(aliases[0].alias, "Rustacean");
+}
+
+#[test]
+fn vector_reads_find_the_nearest_chunks_and_keep_private_notes_out_of_related() {
+    let conn = migrated();
+    index_note(&conn, "notes/self.md");
+    index_note(&conn, "notes/near.md");
+    let mut secret = note("notes/secret.md", "Secret", vec![]);
+    secret.is_private = true;
+    apply_note(&conn, &secret).unwrap();
+    let mut far = vec384(0.0);
+    far[0] = 1.0;
+    // The note has two chunks that point in different directions; each one
+    // seeds its own neighbour list.
+    let mut second = vec384(0.0);
+    second[1] = 1.0;
+    let mut second_chunk = chunk("s2", Some(second.clone()));
+    second_chunk.pos_from = 20;
+    apply_chunks(
+        &conn,
+        "notes/self.md",
+        &[chunk("s1", Some(vec384(0.5))), second_chunk],
+    )
+    .unwrap();
+    index_note(&conn, "notes/other.md");
+    second[2] = 0.1;
+    apply_chunks(&conn, "notes/other.md", &[chunk("o1", Some(second))]).unwrap();
+    let mut near = vec384(0.5);
+    near[0] = 0.1;
+    apply_chunks(&conn, "notes/near.md", &[chunk("n1", Some(near))]).unwrap();
+    apply_chunks(&conn, "notes/secret.md", &[chunk("x1", Some(far.clone()))]).unwrap();
+
+    let related = related_chunks(&conn, "notes/self.md", 16, 24).unwrap();
+    let nearest_two = |list: &[reflect_types::ChunkHit]| -> Vec<String> {
+        list.iter().take(2).map(|hit| hit.path.clone()).collect()
+    };
+    assert_eq!(related.len(), 2);
+    assert_eq!(nearest_two(&related[0]), ["notes/self.md", "notes/near.md"]);
+    assert_eq!(
+        nearest_two(&related[1]),
+        ["notes/self.md", "notes/other.md"]
+    );
+    assert!(related[0][0].distance.abs() < 1e-6);
+    assert!(related.iter().flatten().all(|hit| !hit.is_private));
+    assert_eq!(
+        related_chunks(&conn, "notes/self.md", 1, 24).unwrap().len(),
+        1
+    );
+    assert_eq!(
+        related_chunks(&conn, "notes/missing.md", 16, 24)
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let nearest = semantic_chunks(&conn, &far, 1).unwrap();
+    assert_eq!(nearest.len(), 1);
+    assert_eq!(nearest[0].path, "notes/secret.md");
+    assert!(nearest[0].is_private);
+
+    let mut flags = privacy(
+        &conn,
+        &["notes/secret.md".to_string(), "notes/near.md".to_string()],
+    )
+    .unwrap();
+    flags.sort_by(|left, right| left.path.cmp(&right.path));
+    let flags: Vec<(&str, bool)> = flags
+        .iter()
+        .map(|flag| (flag.path.as_str(), flag.is_private))
+        .collect();
+    assert_eq!(flags, [("notes/near.md", false), ("notes/secret.md", true)]);
+}
+
+fn search_paths(conn: &Connection, request: &SearchRequest) -> Vec<String> {
+    search(conn, request)
+        .unwrap()
+        .into_iter()
+        .map(|hit| hit.path)
+        .collect()
+}
+
+fn text_search(text: &str) -> SearchRequest {
+    SearchRequest {
+        text: text.to_string(),
+        title_key: text.to_lowercase(),
+        ..SearchRequest::default()
+    }
+}
+
+#[test]
+fn search_ranks_title_matches_before_body_hits() {
+    let conn = migrated();
+    let mut exact = note("notes/car.md", "Car", vec![]);
+    exact.mtime = 1;
+    let mut prefix = note("notes/car-log.md", "Car log", vec![]);
+    prefix.mtime = 2;
+    let mut word = note("notes/red-car.md", "Red car", vec![]);
+    word.mtime = 3;
+    let mut body = note("notes/trip.md", "Trip", vec![]);
+    body.text = "we took the car".to_string();
+    body.mtime = 4;
+    // `car` never matches inside a word.
+    let mut inside = note("notes/oscar.md", "Oscar party", vec![]);
+    inside.mtime = 5;
+    let mut template = note("templates/car.md", "Car", vec![]);
+    template.kind = NoteKind::Template;
+    for indexed in [&exact, &prefix, &word, &body, &inside, &template] {
+        apply_note(&conn, indexed).unwrap();
+    }
+
+    assert_eq!(
+        search_paths(&conn, &text_search("car")),
+        [
+            "notes/car.md",
+            "notes/car-log.md",
+            "notes/red-car.md",
+            "notes/trip.md"
+        ]
+    );
+    let hits = search(&conn, &text_search("car")).unwrap();
+    // A body hit carries a marked snippet; the marker frames the match.
+    let snippet = hits[3].snippet.as_deref().unwrap();
+    assert!(snippet.contains("\u{1}car\u{2}"), "{snippet:?}");
+    let limited = SearchRequest {
+        limit: Some(2),
+        ..text_search("car")
+    };
+    assert_eq!(search_paths(&conn, &limited).len(), 2);
+    // The FTS pass runs once, not once per note.
+    let plan = ranked_query_plan(&conn, &text_search("car")).unwrap();
+    assert!(
+        plan.iter().any(|step| step.contains("MATERIALIZE lexical")),
+        "{plan:?}"
+    );
+    // User text is a literal: FTS operators and quotes are not syntax.
+    assert_eq!(
+        search_paths(&conn, &text_search("\"car AND NOT (")),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn search_without_text_is_a_filtered_recall_feed() {
+    let conn = migrated();
+    let mut pinned = tagged_note("notes/pinned.md", "Pinned", &["a"]);
+    pinned.is_pinned = true;
+    pinned.mtime = 10;
+    let mut both = tagged_note("notes/both.md", "Both", &["a", "b"]);
+    both.mtime = 30;
+    both.links = vec![wiki("Pinned")];
+    let mut only_b = tagged_note("notes/only-b.md", "Only b", &["b"]);
+    only_b.mtime = 20;
+    let mut daily = daily_note("daily/2026-01-02.md", "2026-01-02");
+    daily.tags = vec![IndexedTag {
+        tag: "a".to_string(),
+        tag_key: "a".to_string(),
+    }];
+    daily.mtime = 40;
+    for indexed in [&pinned, &both, &only_b, &daily] {
+        apply_note(&conn, indexed).unwrap();
+    }
+    let tags = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
+
+    assert_eq!(
+        search_paths(&conn, &SearchRequest::default()),
+        [
+            "daily/2026-01-02.md",
+            "notes/both.md",
+            "notes/only-b.md",
+            "notes/pinned.md"
+        ]
+    );
+    let pinned_first = SearchRequest {
+        pinned_first: true,
+        notes_only: true,
+        ..SearchRequest::default()
+    };
+    assert_eq!(
+        search_paths(&conn, &pinned_first),
+        ["notes/pinned.md", "notes/both.md", "notes/only-b.md"]
+    );
+    // Tags are ANDed.
+    let tagged = |keys: &[&str]| SearchRequest {
+        tag_keys: tags(keys),
+        ..SearchRequest::default()
+    };
+    assert_eq!(
+        search_paths(&conn, &tagged(&["a"])),
+        ["daily/2026-01-02.md", "notes/both.md", "notes/pinned.md"]
+    );
+    assert_eq!(search_paths(&conn, &tagged(&["a", "b"])), ["notes/both.md"]);
+    // The daily filter wins over the notes-only population.
+    let dailies = SearchRequest {
+        daily_only: true,
+        notes_only: true,
+        ..SearchRequest::default()
+    };
+    assert_eq!(search_paths(&conn, &dailies), ["daily/2026-01-02.md"]);
+    let links_to = SearchRequest {
+        links_to_path: Some("notes/pinned.md".to_string()),
+        ..SearchRequest::default()
+    };
+    assert_eq!(search_paths(&conn, &links_to), ["notes/both.md"]);
+    let linked_from = SearchRequest {
+        linked_from_path: Some("notes/both.md".to_string()),
+        ..SearchRequest::default()
+    };
+    assert_eq!(search_paths(&conn, &linked_from), ["notes/pinned.md"]);
+    let window = SearchRequest {
+        updated_after_ms: Some(20.0),
+        updated_before_ms: Some(40.0),
+        pinned_only: false,
+        ..SearchRequest::default()
+    };
+    assert_eq!(
+        search_paths(&conn, &window),
+        ["notes/both.md", "notes/only-b.md"]
+    );
+    let only_pinned = SearchRequest {
+        pinned_only: true,
+        ..tagged(&["a"])
+    };
+    assert_eq!(search_paths(&conn, &only_pinned), ["notes/pinned.md"]);
+}
+
+// The SQL text of each query that changes with its arguments. A change in a
+// text fails its test; `UPDATE_EXPECT=1 cargo test -p reflect-index` writes
+// the new text into the test.
+
+/// The clauses that start a line in the text of a statement.
+const CLAUSES: [&str; 13] = [
+    "SELECT ",
+    "FROM ",
+    "WHERE ",
+    "AND ",
+    "OR ",
+    "INNER JOIN ",
+    "LEFT JOIN ",
+    "GROUP BY ",
+    "ORDER BY ",
+    "LIMIT ",
+    "WHEN ",
+    "THEN ",
+    "ELSE ",
+];
+
+/// `sql` with one clause per line, indented by the depth of its parentheses.
+/// The text of a quoted string stays as it is.
+fn layout(sql: &str) -> String {
+    let mut out = String::with_capacity(sql.len() * 2);
+    let mut depth = 0;
+    let mut quoted = false;
+    for (at, character) in sql.char_indices() {
+        match character {
+            '\'' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted => depth -= 1,
+            ' ' if !quoted => {
+                let rest = &sql[at + 1..];
+                if CLAUSES.iter().any(|clause| rest.starts_with(clause)) {
+                    out.push('\n');
+                    out.push_str(&"  ".repeat(depth + 1));
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        out.push(character);
+    }
+    out
+}
+
+/// Checks the SQL text of `statement`, one clause per line, and then its
+/// bound values in placeholder order.
+fn check_sql(statement: &impl QueryStatementWriter, expected: Expect) {
+    let (sql, values) = statement.build(SqliteQueryBuilder);
+    expected.assert_eq(&format!("{}\n{:?}", layout(&sql), values.0));
+}
+
+#[test]
+fn layout_breaks_at_clauses_outside_strings() {
+    assert_eq!(
+        layout("SELECT a FROM t WHERE b IN (SELECT c FROM u WHERE d = ' FROM x') AND e LIMIT ?"),
+        "SELECT a\n  FROM t\n  WHERE b IN (SELECT c\n    FROM u\n    WHERE d = ' FROM x')\n  AND e\n  LIMIT ?",
+    );
+}
+
+#[test]
+fn list_notes_sql_lists_every_note() {
+    check_sql(
+        &list_notes_query(None),
+        expect![[r#"
+            SELECT "notes"."path", "notes"."title", "notes"."mtime", "notes"."preview", "notes"."is_pinned"
+              FROM "notes"
+              WHERE "notes"."kind" = 'note'
+              ORDER BY "notes"."is_pinned" DESC, "notes"."pinned_order" IS NULL ASC, "notes"."pinned_order" ASC, "notes"."mtime" DESC, "notes"."path" ASC
+            []"#]],
+    );
+}
+
+#[test]
+fn list_notes_sql_lists_the_notes_of_a_tag() {
+    check_sql(
+        &list_notes_query(Some("a")),
+        expect![[r#"
+            SELECT DISTINCT "notes"."path", "notes"."title", "notes"."mtime", "notes"."preview", "notes"."is_pinned", "notes"."pinned_order"
+              FROM "tags"
+              INNER JOIN "notes" ON "notes"."path" = "tags"."note_path"
+              WHERE "tags"."tag_key" = ?
+              AND "notes"."kind" IN ('note', 'daily')
+              ORDER BY "notes"."is_pinned" DESC, "notes"."pinned_order" IS NULL ASC, "notes"."pinned_order" ASC, "notes"."mtime" DESC, "notes"."path" ASC
+            [String(Some("a"))]"#]],
+    );
+}
+
+#[test]
+fn list_tags_sql_reads_the_tags_of_every_note() {
+    check_sql(
+        &list_tags_query(None),
+        expect![[r#"
+            SELECT "tags"."note_path", "tags"."tag"
+              FROM "tags"
+              INNER JOIN "notes" ON "notes"."path" = "tags"."note_path"
+              WHERE "notes"."kind" = 'note'
+              ORDER BY "tags"."tag_key" ASC
+            []"#]],
+    );
+}
+
+#[test]
+fn list_tags_sql_reads_the_tags_of_the_notes_of_a_tag() {
+    check_sql(
+        &list_tags_query(Some("a")),
+        expect![[r#"
+            SELECT DISTINCT "tags"."note_path", "tags"."tag"
+              FROM "tags"
+              INNER JOIN "notes" ON "notes"."path" = "tags"."note_path"
+              INNER JOIN "tags" AS "filter_tags" ON "filter_tags"."note_path" = "notes"."path"
+              WHERE "filter_tags"."tag_key" = ?
+              AND "notes"."kind" IN ('note', 'daily')
+              ORDER BY "tags"."tag_key" ASC
+            [String(Some("a"))]"#]],
+    );
+}
+
+#[test]
+fn recent_notes_sql_lists_every_note() {
+    check_sql(
+        &recent_notes_query(5, None),
+        expect![[r#"
+            SELECT "notes"."path", "notes"."title", "notes"."preview", "notes"."mtime", "notes"."is_private"
+              FROM "notes"
+              WHERE "notes"."kind" = 'note'
+              AND "notes"."is_private" = 0
+              ORDER BY "notes"."mtime" DESC, "notes"."path" ASC
+              LIMIT ?
+            [BigUnsigned(Some(5))]"#]],
+    );
+}
+
+#[test]
+fn recent_notes_sql_lists_the_notes_of_a_tag() {
+    check_sql(
+        &recent_notes_query(5, Some("a")),
+        expect![[r#"
+            SELECT DISTINCT "notes"."path", "notes"."title", "notes"."preview", "notes"."mtime", "notes"."is_private"
+              FROM "tags"
+              INNER JOIN "notes" ON "notes"."path" = "tags"."note_path"
+              WHERE "tags"."tag_key" = ?
+              AND "notes"."kind" = 'note'
+              AND "notes"."is_private" = 0
+              ORDER BY "notes"."mtime" DESC, "notes"."path" ASC
+              LIMIT ?
+            [String(Some("a")), BigUnsigned(Some(5))]"#]],
+    );
+}
+
+fn cursor() -> BacklinkSourceCursor {
+    BacklinkSourceCursor {
+        recency_ms: 100,
+        source_path: "notes/a.md".to_string(),
+    }
+}
+
+#[test]
+fn backlink_page_sql_reads_the_first_page() {
+    check_sql(
+        &page_sources_query("notes/car.md", 5, None),
+        expect![[r#"
+            SELECT DISTINCT "source_path", "source_title", "recency"
+              FROM (SELECT "backlinks"."source_path" AS "source_path", "notes"."title" AS "source_title", COALESCE(strftime('%s', "notes"."daily_date") * 1000, "notes"."updated_at") AS "recency"
+                FROM "backlinks"
+                INNER JOIN "notes" ON "notes"."path" = "backlinks"."source_path"
+                WHERE "backlinks"."target_path" = ?) AS "sources"
+              WHERE TRUE
+              ORDER BY "recency" DESC, "source_path" ASC
+              LIMIT ?
+            [String(Some("notes/car.md")), BigUnsigned(Some(6))]"#]],
+    );
+}
+
+#[test]
+fn backlink_page_sql_reads_the_page_after_a_cursor() {
+    check_sql(
+        &page_sources_query("notes/car.md", 5, Some(&cursor())),
+        expect![[r#"
+            SELECT DISTINCT "source_path", "source_title", "recency"
+              FROM (SELECT "backlinks"."source_path" AS "source_path", "notes"."title" AS "source_title", COALESCE(strftime('%s', "notes"."daily_date") * 1000, "notes"."updated_at") AS "recency"
+                FROM "backlinks"
+                INNER JOIN "notes" ON "notes"."path" = "backlinks"."source_path"
+                WHERE "backlinks"."target_path" = ?) AS "sources"
+              WHERE "recency" < ?
+              OR ("recency" = ?
+                AND "source_path" > ?)
+              ORDER BY "recency" DESC, "source_path" ASC
+              LIMIT ?
+            [String(Some("notes/car.md")), BigInt(Some(100)), BigInt(Some(100)), String(Some("notes/a.md")), BigUnsigned(Some(6))]"#]],
+    );
+}
+
+#[test]
+fn backlink_positions_sql_reads_the_first_page() {
+    check_sql(
+        &page_positions_query("notes/car.md", None, &cursor()),
+        expect![[r#"
+            SELECT "source_path", "pos_from"
+              FROM (SELECT "backlinks"."source_path" AS "source_path", "backlinks"."pos_from" AS "pos_from", COALESCE(strftime('%s', "notes"."daily_date") * 1000, "notes"."updated_at") AS "recency"
+                FROM "backlinks"
+                INNER JOIN "notes" ON "notes"."path" = "backlinks"."source_path"
+                WHERE "backlinks"."target_path" = ?) AS "sources"
+              WHERE "recency" > ?
+              OR ("recency" = ?
+                AND "source_path" <= ?)
+              ORDER BY "recency" DESC, "source_path" ASC, "pos_from" ASC
+            [String(Some("notes/car.md")), BigInt(Some(100)), BigInt(Some(100)), String(Some("notes/a.md"))]"#]],
+    );
+}
+
+#[test]
+fn backlink_positions_sql_reads_the_page_after_a_cursor() {
+    check_sql(
+        &page_positions_query("notes/car.md", Some(&cursor()), &cursor()),
+        expect![[r#"
+            SELECT "source_path", "pos_from"
+              FROM (SELECT "backlinks"."source_path" AS "source_path", "backlinks"."pos_from" AS "pos_from", COALESCE(strftime('%s', "notes"."daily_date") * 1000, "notes"."updated_at") AS "recency"
+                FROM "backlinks"
+                INNER JOIN "notes" ON "notes"."path" = "backlinks"."source_path"
+                WHERE "backlinks"."target_path" = ?) AS "sources"
+              WHERE ("recency" < ?
+                OR ("recency" = ?
+                  AND "source_path" > ?))
+              AND ("recency" > ?
+                OR ("recency" = ?
+                  AND "source_path" <= ?))
+              ORDER BY "recency" DESC, "source_path" ASC, "pos_from" ASC
+            [String(Some("notes/car.md")), BigInt(Some(100)), BigInt(Some(100)), String(Some("notes/a.md")), BigInt(Some(100)), BigInt(Some(100)), String(Some("notes/a.md"))]"#]],
+    );
+}
+
+#[test]
+fn suggest_tags_sql_lists_every_tag() {
+    check_sql(
+        &tags_query("", 5),
+        expect![[r#"
+            SELECT MIN("tags"."tag"), COUNT(*)
+              FROM "tags"
+              INNER JOIN "notes" ON "notes"."path" = "tags"."note_path"
+              WHERE "notes"."kind" <> 'template'
+              GROUP BY "tags"."tag_key"
+              ORDER BY COUNT(*) DESC, MIN("tags"."tag") ASC
+              LIMIT ?
+            [BigUnsigned(Some(5))]"#]],
+    );
+}
+
+#[test]
+fn suggest_tags_sql_lists_the_tags_with_a_key() {
+    check_sql(
+        &tags_query("a", 5),
+        expect![[r#"
+            SELECT MIN("tags"."tag"), COUNT(*)
+              FROM "tags"
+              INNER JOIN "notes" ON "notes"."path" = "tags"."note_path"
+              WHERE "notes"."kind" <> 'template'
+              AND "tags"."tag_key" LIKE ? ESCAPE '\'
+              GROUP BY "tags"."tag_key"
+              ORDER BY COUNT(*) DESC, MIN("tags"."tag") ASC
+              LIMIT ?
+            [String(Some("%a%")), BigUnsigned(Some(5))]"#]],
+    );
+}
+
+#[test]
+fn title_candidates_sql_lists_notes_for_no_key() {
+    check_sql(
+        &title_candidates_query(""),
+        expect![[r#"
+            SELECT "notes"."path", "notes"."title", "notes"."title_key", "notes"."daily_date", "notes"."mtime", (SELECT COUNT(*)
+                FROM "note_claims"
+                INNER JOIN "links" ON "links"."target_key" = "note_claims"."key"
+                WHERE "note_claims"."note_path" = "notes"."path") AS "link_count"
+              FROM "notes"
+              WHERE "notes"."kind" <> 'template'
+              AND "notes"."daily_date" IS NULL
+              ORDER BY "notes"."title_key" = ? DESC, "notes"."title_key" LIKE ? ESCAPE '\' DESC, "link_count" DESC, "notes"."mtime" DESC
+              LIMIT ?
+            [String(Some("")), String(Some("%%")), BigUnsigned(Some(200))]"#]],
+    );
+}
+
+#[test]
+fn title_candidates_sql_matches_a_key_in_titles_and_the_search_index() {
+    check_sql(
+        &title_candidates_query("car"),
+        expect![[r#"
+            SELECT "notes"."path", "notes"."title", "notes"."title_key", "notes"."daily_date", "notes"."mtime", (SELECT COUNT(*)
+                FROM "note_claims"
+                INNER JOIN "links" ON "links"."target_key" = "note_claims"."key"
+                WHERE "note_claims"."note_path" = "notes"."path") AS "link_count"
+              FROM "notes"
+              WHERE "notes"."kind" <> 'template'
+              AND ("notes"."title_key" LIKE ? ESCAPE '\'
+                OR "notes"."path" IN (SELECT "path"
+                  FROM "search_fts"
+                  WHERE "search_fts" MATCH ?))
+              ORDER BY "notes"."title_key" = ? DESC, "notes"."title_key" LIKE ? ESCAPE '\' DESC, "link_count" DESC, "notes"."mtime" DESC
+              LIMIT ?
+            [String(Some("%car%")), String(Some("title : \"car\"*")), String(Some("car")), String(Some("%car%")), BigUnsigned(Some(200))]"#]],
+    );
+}
+
+#[test]
+fn title_candidates_sql_matches_a_key_with_no_search_term_in_titles() {
+    check_sql(
+        &title_candidates_query("%"),
+        expect![[r#"
+            SELECT "notes"."path", "notes"."title", "notes"."title_key", "notes"."daily_date", "notes"."mtime", (SELECT COUNT(*)
+                FROM "note_claims"
+                INNER JOIN "links" ON "links"."target_key" = "note_claims"."key"
+                WHERE "note_claims"."note_path" = "notes"."path") AS "link_count"
+              FROM "notes"
+              WHERE "notes"."kind" <> 'template'
+              AND "notes"."title_key" LIKE ? ESCAPE '\'
+              ORDER BY "notes"."title_key" = ? DESC, "notes"."title_key" LIKE ? ESCAPE '\' DESC, "link_count" DESC, "notes"."mtime" DESC
+              LIMIT ?
+            [String(Some("%\\%%")), String(Some("%")), String(Some("%\\%%")), BigUnsigned(Some(200))]"#]],
+    );
+}
+
+/// A search request with every filter.
+fn filtered_search(text: &str) -> SearchRequest {
+    SearchRequest {
+        tag_keys: vec!["a".to_string(), "b".to_string()],
+        notes_only: true,
+        pinned_only: true,
+        links_to_path: Some("notes/car.md".to_string()),
+        linked_from_path: Some("notes/trip.md".to_string()),
+        updated_after_ms: Some(1.0),
+        updated_before_ms: Some(100.0),
+        pinned_first: true,
+        limit: Some(20),
+        ..text_search(text)
+    }
+}
+
+#[test]
+fn recall_sql_lists_every_note() {
+    check_sql(
+        &recall_query(&SearchRequest::default()),
+        expect![[r#"
+            SELECT "notes"."path", "notes"."title", "notes"."daily_date", "notes"."preview", "notes"."mtime", "notes"."is_pinned"
+              FROM "notes"
+              WHERE "notes"."kind" <> 'template'
+              ORDER BY "notes"."mtime" DESC, "notes"."path" ASC
+            []"#]],
+    );
+}
+
+#[test]
+fn recall_sql_lists_daily_notes() {
+    let request = SearchRequest {
+        daily_only: true,
+        ..SearchRequest::default()
+    };
+    check_sql(
+        &recall_query(&request),
+        expect![[r#"
+            SELECT "notes"."path", "notes"."title", "notes"."daily_date", "notes"."preview", "notes"."mtime", "notes"."is_pinned"
+              FROM "notes"
+              WHERE "notes"."kind" <> 'template'
+              AND "notes"."daily_date" IS NOT NULL
+              ORDER BY "notes"."mtime" DESC, "notes"."path" ASC
+            []"#]],
+    );
+}
+
+#[test]
+fn recall_sql_applies_every_filter() {
+    check_sql(
+        &recall_query(&filtered_search("")),
+        expect![[r#"
+            SELECT DISTINCT "notes"."path", "notes"."title", "notes"."daily_date", "notes"."preview", "notes"."mtime", "notes"."is_pinned"
+              FROM "tags"
+              INNER JOIN "notes" ON "notes"."path" = "tags"."note_path"
+              WHERE "tags"."tag_key" = ?
+              AND "notes"."kind" <> 'template'
+              AND EXISTS(SELECT 1
+                FROM "tags" AS "filter_tags"
+                WHERE "filter_tags"."note_path" = "notes"."path"
+                AND "filter_tags"."tag_key" = ?)
+              AND "notes"."kind" = 'note'
+              AND "notes"."is_pinned" = 1
+              AND EXISTS(SELECT 1
+                FROM "backlinks"
+                WHERE "backlinks"."source_path" = "notes"."path"
+                AND "backlinks"."target_path" = ?)
+              AND EXISTS(SELECT 1
+                FROM "backlinks"
+                WHERE "backlinks"."target_path" = "notes"."path"
+                AND "backlinks"."source_path" = ?)
+              AND "notes"."mtime" >= ?
+              AND "notes"."mtime" < ?
+              ORDER BY "notes"."is_pinned" DESC, "notes"."pinned_order" IS NULL ASC, "notes"."pinned_order" ASC, "notes"."mtime" DESC, "notes"."path" ASC
+              LIMIT ?
+            [String(Some("a")), String(Some("b")), String(Some("notes/car.md")), String(Some("notes/trip.md")), Double(Some(1.0)), Double(Some(100.0)), BigUnsigned(Some(20))]"#]],
+    );
+}
+
+fn ranked_sql(request: &SearchRequest, exclude_private: bool, expected: Expect) {
+    let options = RankedOptions {
+        exclude_private,
+        snippet_tokens: 10,
+    };
+    let fts_match = build_fts_match(&request.text).unwrap();
+    check_sql(&ranked_query(request, fts_match, options), expected);
+}
+
+#[test]
+fn ranked_sql_matches_text() {
+    ranked_sql(
+        &text_search("car trip"),
+        false,
+        expect![[r#"
+            WITH "lexical" AS  MATERIALIZED (SELECT "search_fts"."path" AS "path", highlight("search_fts", 1, ?, ?) AS "fts_highlighted_title", snippet("search_fts", 2, ?, ?, '…', 10) AS "snippet", bm25("search_fts", 0, 10, 1) AS "rank"
+                FROM "search_fts"
+                WHERE "search_fts" MATCH ?)
+              SELECT "fn"."path", "fn"."title", "fn"."daily_date", "fn"."preview", "fn"."mtime", "fn"."is_pinned", "lexical"."fts_highlighted_title", "lexical"."snippet", (CASE
+                WHEN (instr(COALESCE("lexical"."snippet", ''), ?) > 0
+                  OR (NOT (instr(' ' || "fn"."title_key", ?) > 0
+                      AND instr(' ' || "fn"."title_key", ?) > 0)))
+                THEN COALESCE("lexical"."rank", 0)
+                ELSE 0 END) AS "score"
+              FROM (SELECT "notes"."path", "notes"."title", "notes"."daily_date", "notes"."preview", "notes"."mtime", "notes"."is_pinned", "notes"."title_key"
+                FROM "notes"
+                WHERE "notes"."kind" <> 'template') AS "fn"
+              LEFT JOIN "lexical" ON "lexical"."path" = "fn"."path"
+              WHERE "lexical"."path" IS NOT NULL
+              OR (instr(' ' || "fn"."title_key", ?) > 0
+                AND instr(' ' || "fn"."title_key", ?) > 0)
+              ORDER BY (CASE
+                WHEN ("fn"."title_key" = ?)
+                THEN 0
+                WHEN (instr("fn"."title_key", ?) = 1)
+                THEN 1
+                WHEN (instr(' ' || "fn"."title_key", ?) > 0
+                  AND instr(' ' || "fn"."title_key", ?) > 0)
+                THEN 2
+                ELSE 3 END) ASC, "score" ASC, "fn"."is_pinned" DESC, "fn"."mtime" DESC, "fn"."path" ASC
+            [String(Some("\u{1}")), String(Some("\u{2}")), String(Some("\u{1}")), String(Some("\u{2}")), String(Some("(title : \"car\"* OR body : \"car\"*) AND (title : \"trip\"* OR body : \"trip\"*)")), String(Some("\u{1}")), String(Some(" car")), String(Some(" trip")), String(Some(" car")), String(Some(" trip")), String(Some("car trip")), String(Some("car trip")), String(Some(" car")), String(Some(" trip"))]"#]],
+    );
+}
+
+#[test]
+fn ranked_sql_applies_every_filter_and_skips_private_notes() {
+    ranked_sql(
+        &filtered_search("car trip"),
+        true,
+        expect![[r#"
+            WITH "lexical" AS  MATERIALIZED (SELECT "search_fts"."path" AS "path", highlight("search_fts", 1, ?, ?) AS "fts_highlighted_title", snippet("search_fts", 2, ?, ?, '…', 10) AS "snippet", bm25("search_fts", 0, 10, 1) AS "rank"
+                FROM "search_fts"
+                WHERE "search_fts" MATCH ?)
+              SELECT "fn"."path", "fn"."title", "fn"."daily_date", "fn"."preview", "fn"."mtime", "fn"."is_pinned", "lexical"."fts_highlighted_title", "lexical"."snippet", (CASE
+                WHEN (instr(COALESCE("lexical"."snippet", ''), ?) > 0
+                  OR (NOT (instr(' ' || "fn"."title_key", ?) > 0
+                      AND instr(' ' || "fn"."title_key", ?) > 0)))
+                THEN COALESCE("lexical"."rank", 0)
+                ELSE 0 END) AS "score"
+              FROM (SELECT "notes"."path", "notes"."title", "notes"."daily_date", "notes"."preview", "notes"."mtime", "notes"."is_pinned", "notes"."title_key"
+                FROM "notes"
+                WHERE "notes"."kind" <> 'template'
+                AND "notes"."is_private" = 0
+                AND EXISTS(SELECT 1
+                  FROM "tags" AS "filter_tags"
+                  WHERE "filter_tags"."note_path" = "notes"."path"
+                  AND "filter_tags"."tag_key" = ?)
+                AND EXISTS(SELECT 1
+                  FROM "tags" AS "filter_tags"
+                  WHERE "filter_tags"."note_path" = "notes"."path"
+                  AND "filter_tags"."tag_key" = ?)
+                AND "notes"."kind" = 'note'
+                AND "notes"."is_pinned" = 1
+                AND EXISTS(SELECT 1
+                  FROM "backlinks"
+                  WHERE "backlinks"."source_path" = "notes"."path"
+                  AND "backlinks"."target_path" = ?)
+                AND EXISTS(SELECT 1
+                  FROM "backlinks"
+                  WHERE "backlinks"."target_path" = "notes"."path"
+                  AND "backlinks"."source_path" = ?)
+                AND "notes"."mtime" >= ?
+                AND "notes"."mtime" < ?) AS "fn"
+              LEFT JOIN "lexical" ON "lexical"."path" = "fn"."path"
+              WHERE "lexical"."path" IS NOT NULL
+              OR (instr(' ' || "fn"."title_key", ?) > 0
+                AND instr(' ' || "fn"."title_key", ?) > 0)
+              ORDER BY (CASE
+                WHEN ("fn"."title_key" = ?)
+                THEN 0
+                WHEN (instr("fn"."title_key", ?) = 1)
+                THEN 1
+                WHEN (instr(' ' || "fn"."title_key", ?) > 0
+                  AND instr(' ' || "fn"."title_key", ?) > 0)
+                THEN 2
+                ELSE 3 END) ASC, "score" ASC, "fn"."is_pinned" DESC, "fn"."mtime" DESC, "fn"."path" ASC
+              LIMIT ?
+            [String(Some("\u{1}")), String(Some("\u{2}")), String(Some("\u{1}")), String(Some("\u{2}")), String(Some("(title : \"car\"* OR body : \"car\"*) AND (title : \"trip\"* OR body : \"trip\"*)")), String(Some("\u{1}")), String(Some(" car")), String(Some(" trip")), String(Some("a")), String(Some("b")), String(Some("notes/car.md")), String(Some("notes/trip.md")), Double(Some(1.0)), Double(Some(100.0)), String(Some(" car")), String(Some(" trip")), String(Some("car trip")), String(Some("car trip")), String(Some(" car")), String(Some(" trip")), BigUnsigned(Some(20))]"#]],
+    );
+}
+
+// ---- note_visits ------------------------------------------------------------
+
+fn visited_paths(conn: &Connection) -> Vec<String> {
+    visited_notes(conn, 10)
+        .unwrap()
+        .into_iter()
+        .map(|visit| visit.path)
+        .collect()
+}
+
+#[test]
+fn visited_notes_are_newest_first_and_survive_a_rebuild() {
+    let conn = migrated();
+    apply_note(&conn, &note("notes/a.md", "A", vec![])).unwrap();
+    apply_note(&conn, &note("notes/b.md", "B", vec![])).unwrap();
+    apply_note(&conn, &daily_note("daily/2026-11-21.md", "2026-11-21")).unwrap();
+    let mut template = note("templates/t.md", "T", vec![]);
+    template.kind = NoteKind::Template;
+    apply_note(&conn, &template).unwrap();
+    record(&conn, "notes/a.md", 1).unwrap();
+    record(&conn, "notes/b.md", 2).unwrap();
+    record(&conn, "daily/2026-11-21.md", 3).unwrap();
+    record(&conn, "templates/t.md", 4).unwrap();
+    record(&conn, "notes/deleted.md", 5).unwrap();
+    record(&conn, "notes/a.md", 6).unwrap();
+    // Daily notes, templates, and paths without a note are left out.
+    assert_eq!(visited_paths(&conn), ["notes/a.md", "notes/b.md"]);
+
+    clear_index(&conn).unwrap();
+    apply_note(&conn, &note("notes/a.md", "A", vec![])).unwrap();
+    apply_note(&conn, &note("notes/b.md", "B", vec![])).unwrap();
+    assert_eq!(visited_paths(&conn), ["notes/a.md", "notes/b.md"]);
+}
+
+#[test]
+fn recording_a_visit_keeps_only_the_newest_visits() {
+    let conn = migrated();
+    for index in 0..=200 {
+        record(&conn, &format!("notes/{index}.md"), index).unwrap();
+    }
+    let rows = run_query(
+        &conn,
+        "SELECT min(visited_ms) AS oldest, count(*) AS n FROM note_visits",
+        &[],
+    )
+    .unwrap();
+    assert_eq!(rows[0]["n"], Value::from(200));
+    assert_eq!(rows[0]["oldest"], Value::from(1));
+}
+
+#[test]
+fn moving_a_note_moves_its_visit() {
+    let mut conn = migrated();
+    apply_note(&conn, &note("notes/old.md", "Title", vec![])).unwrap();
+    record(&conn, "notes/old.md", 2).unwrap();
+    // The visit of a note that was deleted at the destination.
+    record(&conn, "notes/new.md", 1).unwrap();
+    move_in_txn(&mut conn, "notes/old.md", "notes/new.md").unwrap();
+    assert_eq!(
+        visited_notes(&conn, 10).unwrap(),
+        [VisitedNote {
+            path: "notes/new.md".to_string(),
+            title: "Title".to_string(),
+        }]
+    );
 }

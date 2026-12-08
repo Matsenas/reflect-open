@@ -13,9 +13,11 @@ import {
   createTestSettingsService,
   createTestStorageService,
 } from '../testing/index.ts'
+import { WritableStore } from '../store.ts'
 import type { EmbeddingBackfillResult } from './embedding-index-service.ts'
 import type { EmbedStatus } from './embedding-runtime-service.ts'
 import type { RetrievalHit } from './retrieval-service.ts'
+import { sleep } from '@ocavue/utils'
 
 const MODEL = 'all-MiniLM-L6-v2'
 const READY: EmbedStatus = { status: 'ready', model: MODEL }
@@ -49,7 +51,7 @@ async function setup(options?: {
   const indexLifecycle = createTestIndexLifecycleService({
     logger,
     progress,
-    graphSession: { getState: () => ({ session }), subscribe: () => () => {} },
+    graphSession: new WritableStore({ session }),
     indexStore: createTestIndexStoreService({
       fail: (call) => {
         return options?.failClear === true && call.method === 'clear'
@@ -62,7 +64,7 @@ async function setup(options?: {
     embeddingRuntime: runtime,
     indexLifecycle,
     logger,
-    ...(options?.backfill === undefined ? {} : { backfill: options.backfill }),
+    backfill: options?.backfill,
   })
   const retrieval = createTestRetrievalService(
     options?.relatedNotes === undefined ? {} : { relatedNotes: options.relatedNotes },
@@ -101,7 +103,7 @@ async function setup(options?: {
  * One macrotask — long enough for a would-be reaction to have started.
  */
 function flush(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0))
+  return sleep(0)
 }
 
 describe('start', () => {
@@ -207,7 +209,7 @@ describe('start', () => {
     })
 
     const stop = semanticSearch.start()
-    await vi.waitFor(() => expect(runtime.lastStatus().status).toBe('failed'))
+    await vi.waitFor(() => expect(runtime.get().status).toBe('failed'))
     await flush()
 
     // The one load an untouched runtime gets; `failed` starts no second one.
@@ -220,7 +222,7 @@ describe('start', () => {
     const { semanticSearch, runtime, embeddingIndex } = await setup({ role: 'note-window' })
 
     const stop = semanticSearch.start()
-    await vi.waitFor(() => expect(runtime.lastStatus()).toEqual(READY))
+    await vi.waitFor(() => expect(runtime.get()).toEqual(READY))
     await flush()
 
     expect(runtime.ensureCalls()).toBe(0)
@@ -251,7 +253,7 @@ describe('start', () => {
     graphSession.setState({ indexGeneration: null })
 
     const stop = semanticSearch.start()
-    await vi.waitFor(() => expect(runtime.lastStatus()).toEqual(READY))
+    await vi.waitFor(() => expect(runtime.get()).toEqual(READY))
     await flush()
 
     expect(embeddingIndex.follows()).toEqual([])

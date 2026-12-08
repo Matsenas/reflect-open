@@ -6,6 +6,7 @@
 export { createTestIdService, type TestIdService } from './id.ts'
 export { createTestLoggerService, type LogEntry, type TestLoggerService } from './logger.ts'
 export { createTestClockService, type TestClockService } from './clock.ts'
+export { createTestIndexedNote } from './indexed-note.ts'
 export {
   createTestIpcBridgeService,
   type TestIpcBridgeService,
@@ -50,9 +51,9 @@ export {
   type TestContactsServiceOptions,
 } from './contacts.ts'
 export {
-  createNodeTestDatabaseService,
+  createTestDatabaseService,
   seedNotes,
-  type TestDatabaseQuery,
+  type IndexCommand,
   type TestDatabaseService,
   type TestNote,
 } from './database.ts'
@@ -159,11 +160,7 @@ export {
   type TestLanguageModelService,
   type TestLanguageModelSource,
 } from './ai.ts'
-export {
-  createTestAppInfoService,
-  createTestSecretStoreService,
-  type TestSecretStoreService,
-} from './secrets.ts'
+export { createTestSecretStoreService, type TestSecretStoreService } from './secrets.ts'
 export {
   createTestIndexStoreService,
   type IndexStoreCall,
@@ -250,11 +247,13 @@ export {
 export {
   createTestAppStoreEnvironmentService,
   createTestClassicAccessService,
+  createTestInstallClockService,
   createTestSubscriptionService,
   type AppStoreEnvironmentCall,
   type ClassicAccessCall,
   type SubscriptionCall,
   type TestAppStoreEnvironmentService,
   type TestClassicAccessService,
+  type TestInstallClockService,
   type TestSubscriptionService,
 } from './monetization.ts'

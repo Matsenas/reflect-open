@@ -1,3 +1,4 @@
+import type { PinnedNoteRow } from '@reflect/types'
 import { isIsoDate } from '@reflect/utils'
 import {
   requireGraphSession,
@@ -11,7 +12,7 @@ import { errorMessage } from '../errors.ts'
 import type { NoteFileService } from '../graph/note-file-service.ts'
 import { dateFromDailyPath, isDaily } from '../graph/paths.ts'
 import type { IndexLifecycleService } from '../indexing/index-lifecycle-service.ts'
-import type { IndexQueryService, PinnedNote } from '../indexing/index-query-service.ts'
+import type { IndexQueryService } from '../indexing/index-query-service.ts'
 import { parseNote } from '../markdown/extract.ts'
 import { dailyDeepLink, noteDeepLink } from '../navigation/deep-link-format.ts'
 import { isPinned } from '../markdown/model.ts'
@@ -23,6 +24,7 @@ import {
 } from './note-row-service.ts'
 import type { OpenDocumentsService } from './open-documents-service.ts'
 import { getNextPinOrder, isValidPinOrder } from './pin-order.ts'
+import { noop } from '@ocavue/utils'
 
 /**
  * How a deduped, self-reporting note action ended:
@@ -108,7 +110,7 @@ export interface NoteActionsService {
    * when a write fails. Writes nothing when no graph is open.
    */
   reorderPinned(
-    notes: ReadonlyArray<Pick<PinnedNote, 'path' | 'pinnedOrder'>>,
+    notes: ReadonlyArray<Pick<PinnedNoteRow, 'path' | 'pinnedOrder'>>,
   ): Promise<NotePinOrderWrite[]>
   /**
    * Toggle `private` from the state the note's frontmatter holds now. Deduped
@@ -200,7 +202,7 @@ class NoteActionsServiceImpl implements NoteActionsService {
   }
 
   async togglePinned(path: string): Promise<NoteActionOutcome<NotePinResult>> {
-    const session = this.#deps.graphSession.getState().session
+    const session = this.#deps.graphSession.get().session
     if (session === null) {
       return NO_GRAPH
     }
@@ -211,7 +213,7 @@ class NoteActionsServiceImpl implements NoteActionsService {
   }
 
   async unpin(path: string): Promise<NoteActionOutcome<NotePinResult>> {
-    const session = this.#deps.graphSession.getState().session
+    const session = this.#deps.graphSession.get().session
     if (session === null) {
       return NO_GRAPH
     }
@@ -222,10 +224,10 @@ class NoteActionsServiceImpl implements NoteActionsService {
   }
 
   async reorderPinned(
-    notes: ReadonlyArray<Pick<PinnedNote, 'path' | 'pinnedOrder'>>,
+    notes: ReadonlyArray<Pick<PinnedNoteRow, 'path' | 'pinnedOrder'>>,
   ): Promise<NotePinOrderWrite[]> {
     const { noteRows, graphSession } = this.#deps
-    const session = graphSession.getState().session
+    const session = graphSession.get().session
     if (session === null) {
       return []
     }
@@ -240,12 +242,12 @@ class NoteActionsServiceImpl implements NoteActionsService {
     }
     // The overlay shows every reorder at once; the writes land in call order.
     const run = this.#reorderChain.then(() => this.#writePinOrders(writes, generation))
-    this.#reorderChain = run.catch(() => undefined)
+    this.#reorderChain = run.catch(noop)
     return await run
   }
 
   async togglePrivate(path: string): Promise<NoteActionOutcome<{ readonly isPrivate: boolean }>> {
-    const session = this.#deps.graphSession.getState().session
+    const session = this.#deps.graphSession.get().session
     if (session === null) {
       return NO_GRAPH
     }
@@ -341,7 +343,7 @@ class NoteActionsServiceImpl implements NoteActionsService {
   /**
    * The pinned notes the index lists, or `null` when the index cannot say.
    */
-  async #readIndexedShelf(): Promise<PinnedNote[] | null> {
+  async #readIndexedShelf(): Promise<PinnedNoteRow[] | null> {
     const { indexQuery } = this.#deps
     try {
       return await indexQuery.getPinnedNotes()

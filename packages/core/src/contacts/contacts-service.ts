@@ -1,16 +1,9 @@
 import type { MaybePromise } from '@reflect/utils'
-import { z } from 'zod'
 import type { LoggerService } from '../ports/logger-service.ts'
 import type { IpcBridgeService } from '../ipc/ipc-service.ts'
-import type { Unlisten } from '../unlisten.ts'
+import { WritableStore, type Store } from '../store.ts'
 import type { Settings } from '../settings/schema.ts'
-import {
-  contactMatchSchema,
-  contactsAuthorizationSchema,
-  isContactsReadable,
-  type ContactMatch,
-  type ContactsAuthorization,
-} from './commands.ts'
+import { isContactsReadable, type ContactMatch, type ContactsAuthorization } from './commands.ts'
 import { pickContactLinkSuggestions } from './match.ts'
 
 /**
@@ -44,15 +37,7 @@ export interface ContactsState {
  * Live reads of the OS address book, and the permission state as a store.
 
  */
-export interface ContactsService {
-  /**
-   * The current {@link ContactsState}; the same object until it changes.
-   */
-  getState: () => ContactsState
-  /**
-   * Listen for state changes; returns the unsubscribe.
-   */
-  subscribe: (listener: () => void) => Unlisten
+export interface ContactsService extends Store<ContactsState> {
   /**
    * Re-read the permission state. Never prompts and never rejects: a failed
    * read keeps the last state.
@@ -116,58 +101,39 @@ export interface ContactsServiceDeps {
 
 class ContactsServiceImpl implements ContactsService {
   readonly #deps: ContactsServiceDeps
-  readonly #listeners = new Set<() => void>()
-  #state: ContactsState = { authorization: null }
+  readonly #state = new WritableStore<ContactsState>(
+    { authorization: null },
+    (a, b) => a.authorization === b.authorization,
+  )
+  readonly get = this.#state.get
+  readonly subscribe = this.#state.subscribe
 
   constructor(deps: ContactsServiceDeps) {
     this.#deps = deps
-  }
-
-  readonly getState = (): ContactsState => this.#state
-
-  readonly subscribe = (listener: () => void): Unlisten => {
-    // Wrapped for identity, so one function added twice detaches independently.
-    const deliver = (): void => {
-      listener()
-    }
-    this.#listeners.add(deliver)
-    return () => {
-      this.#listeners.delete(deliver)
-    }
   }
 
   async refresh(): Promise<void> {
     const { ipc, logger } = this.#deps
     let authorization: ContactsAuthorization
     try {
-      authorization = await ipc.call(
-        'contacts_authorization_status',
-        {},
-        contactsAuthorizationSchema,
-      )
+      authorization = await ipc.call('contacts_authorization_status', {})
     } catch (cause) {
       logger.warn('failed to read the contacts permission', cause)
       return
     }
-    if (authorization === this.#state.authorization) {
-      return
-    }
-    this.#state = { authorization }
-    for (const listener of this.#listeners) {
-      listener()
-    }
+    this.#state.set({ authorization })
   }
 
   async requestAccess(): Promise<boolean> {
     try {
-      return await this.#deps.ipc.call('contacts_request_access', {}, z.boolean())
+      return await this.#deps.ipc.call('contacts_request_access', {})
     } finally {
       await this.refresh()
     }
   }
 
   canLookup(settings: Pick<Settings, 'contactsEnabled'>): boolean {
-    return contactsCanLookup(this.#state, settings)
+    return contactsCanLookup(this.#state.get(), settings)
   }
 
   lookupPeople(query: string): Promise<ContactMatch[]> {
@@ -175,11 +141,11 @@ class ContactsServiceImpl implements ContactsService {
   }
 
   lookupByEmail(email: string): Promise<ContactMatch[]> {
-    return this.#deps.ipc.call('contacts_lookup_by_email', { email }, z.array(contactMatchSchema))
+    return this.#deps.ipc.call('contacts_lookup_by_email', { email })
   }
 
   lookupByName(name: string): Promise<ContactMatch[]> {
-    return this.#deps.ipc.call('contacts_lookup_by_name', { name }, z.array(contactMatchSchema))
+    return this.#deps.ipc.call('contacts_lookup_by_name', { name })
   }
 }
 
