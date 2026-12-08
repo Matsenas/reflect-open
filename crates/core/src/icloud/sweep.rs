@@ -1152,7 +1152,7 @@ mod tests {
         assert!(!resolution.advances_base);
         assert_eq!(resolution.final_content, latest);
 
-        let mut outcome = SweepOutcome::default();
+        let mut outcome = IcloudSweepOutcome::default();
         apply_file_resolution(root.path(), rel, resolution, &shadow, None, &mut outcome);
         assert_eq!(outcome.auto_resolved, 1);
         assert_eq!(shadow.base(rel).as_deref(), Some("# 2026-10-08\n"));

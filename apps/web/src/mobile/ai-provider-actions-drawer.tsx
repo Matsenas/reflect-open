@@ -11,8 +11,24 @@ import {
 } from '@reflect/core'
 import { Drawer, DrawerContent, DrawerTitle } from '@/mobile/scroll-drawer.tsx'
 import { useAsyncAction } from '@/hooks/use-async-action.ts'
-import { SettingsActionRow, SettingsGroup, SettingsSelectRow } from '@/mobile/settings-list.tsx'
+import {
+  SettingsActionRow,
+  SettingsGroup,
+  SettingsMenuRow,
+  SettingsSelectRow,
+  type SettingsMenuOption,
+} from '@/mobile/settings-list.tsx'
 import { useCoreServices } from '@/services/services-provider.tsx'
+
+/** The menu value of an OpenAI entry without a region (the global endpoint). */
+const GLOBAL_REGION = 'global'
+
+// One native menu row in the actions group: the sheet does not scroll, so a
+// row per region, or a group of its own, pushes the actions off a phone screen.
+const REGION_OPTIONS: readonly SettingsMenuOption<OpenAiRegion | typeof GLOBAL_REGION>[] = [
+  { value: GLOBAL_REGION, label: openAiRegionLabel(undefined) },
+  ...OPENAI_REGIONS.map((region) => ({ value: region, label: openAiRegionLabel(region) })),
+]
 
 interface AiProviderActionsDrawerProps {
   /** The provider the sheet manages; null renders nothing (exit animation). */
@@ -101,22 +117,18 @@ export function AiProviderActionsDrawer({
                   />
                 ))}
               </SettingsGroup>
-              {provider.provider === 'openai' ? (
-                <SettingsGroup header="Data residency">
-                  {[undefined, ...OPENAI_REGIONS].map((region) => (
-                    <SettingsSelectRow
-                      key={region ?? 'global'}
-                      label={openAiRegionLabel(region)}
-                      selected={region === provider.region}
-                      onPress={() => {
-                        onSetOpenAiRegion(provider.id, region)
-                        onOpenChange(false)
-                      }}
-                    />
-                  ))}
-                </SettingsGroup>
-              ) : null}
               <SettingsGroup>
+                {provider.provider === 'openai' ? (
+                  <SettingsMenuRow
+                    label="Data residency"
+                    value={provider.region ?? GLOBAL_REGION}
+                    options={REGION_OPTIONS}
+                    onChange={(region) => {
+                      onSetOpenAiRegion(provider.id, region === GLOBAL_REGION ? undefined : region)
+                      onOpenChange(false)
+                    }}
+                  />
+                ) : null}
                 <SettingsActionRow
                   label={isDefault ? 'Default provider' : 'Use as default'}
                   disabled={isDefault}

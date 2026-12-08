@@ -1,4 +1,4 @@
-import { page } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AiProviderConfig } from '@reflect/core'
 import { renderInApp } from '@/test-utils/render-in-app.tsx'
@@ -77,7 +77,10 @@ describe('AiProviderActionsDrawer', () => {
   it('moves an OpenAI provider to a data-residency region and closes', async () => {
     await renderSheet()
 
-    await page.getByRole('button', { name: 'Europe (EEA + Switzerland)' }).click()
+    await userEvent.selectOptions(
+      page.getByRole('combobox', { name: 'Data residency' }),
+      'Europe (EEA + Switzerland)',
+    )
 
     expect(onSetOpenAiRegion).toHaveBeenCalledWith('p1', 'eu')
     expect(onOpenChange).toHaveBeenCalledWith(false)
