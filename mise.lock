@@ -43,6 +43,12 @@ url = "https://github.com/Boshen/cargo-shear/releases/download/v1.14.0/cargo-she
 url_api = "https://api.github.com/repos/Boshen/cargo-shear/releases/assets/580851834"
 provenance = "github-attestations"
 
+[tools."github:Boshen/cargo-shear"."platforms.windows-arm64"]
+checksum = "sha256:892baa0618bceaf00e27dddcb5c38435d084874f25b44928357a860a5275421f"
+url = "https://github.com/Boshen/cargo-shear/releases/download/v1.14.0/cargo-shear-aarch64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/Boshen/cargo-shear/releases/assets/580851817"
+provenance = "github-attestations"
+
 [tools."github:Boshen/cargo-shear"."platforms.windows-x64"]
 checksum = "sha256:1f81bdb905cb2cfbc95cb412ab4c1506136686b8d20b90b9ca1aa1ceded46760"
 url = "https://github.com/Boshen/cargo-shear/releases/download/v1.14.0/cargo-shear-x86_64-pc-windows-msvc.zip"
@@ -85,6 +91,12 @@ checksum_source = "mise-versions"
 url = "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-aarch64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/EmbarkStudios/cargo-about/releases/assets/677829608"
 
+[tools."github:EmbarkStudios/cargo-about"."platforms.windows-arm64"]
+checksum = "sha256:f05a79c38eeffa45098091f6325682ef0801a1078b4e706e024585fa2bfb641b"
+checksum_source = "mise-versions"
+url = "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-aarch64-pc-windows-msvc.tar.gz"
+url_api = "https://api.github.com/repos/EmbarkStudios/cargo-about/releases/assets/677833880"
+
 [tools."github:EmbarkStudios/cargo-about"."platforms.windows-x64"]
 checksum = "sha256:9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02"
 checksum_source = "mise-versions"
@@ -103,45 +115,157 @@ checksum_source = "mise-versions"
 url = "https://github.com/MobAI-App/simslim/releases/download/v0.15.0/simslim-v0.15.0-macos-arm64.tar.gz"
 url_api = "https://api.github.com/repos/MobAI-App/simslim/releases/assets/758048374"
 
+[[tools."github:bbqsrc/cargo-ndk"]]
+version = "4.1.2"
+backend = "github:bbqsrc/cargo-ndk"
+specifiers = ["4.1.2"]
+
+[tools."github:bbqsrc/cargo-ndk"."platforms.linux-arm64"]
+checksum = "sha256:87ff3bf1fa9dfe630b4037f3ce90b3ab9af90477b8dfc772208e466cbcaa4e57"
+checksum_source = "mise-versions"
+url = "https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-aarch64-unknown-linux-gnu-v4.1.2.tgz"
+url_api = "https://api.github.com/repos/bbqsrc/cargo-ndk/releases/assets/280972295"
+
+[tools."github:bbqsrc/cargo-ndk"."platforms.linux-arm64-musl"]
+checksum = "sha256:2d9f4f28f797ee98a97a5b760197e4e64f2ce2967d716cf57c69ad01f4ed72ba"
+checksum_source = "mise-versions"
+url = "https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-aarch64-unknown-linux-musl-v4.1.2.tgz"
+url_api = "https://api.github.com/repos/bbqsrc/cargo-ndk/releases/assets/280972293"
+
+[tools."github:bbqsrc/cargo-ndk"."platforms.linux-x64"]
+checksum = "sha256:9451622c4567e8abb2c8005001855e32901c0b716ccdd3a173a4375fd03426e1"
+checksum_source = "mise-versions"
+url = "https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-x86_64-unknown-linux-gnu-v4.1.2.tgz"
+url_api = "https://api.github.com/repos/bbqsrc/cargo-ndk/releases/assets/280972291"
+
+[tools."github:bbqsrc/cargo-ndk"."platforms.linux-x64-musl"]
+checksum = "sha256:dc148bebbfcd7d5355e9858530d5a69c20ce69cf3268c54b9f63c60cb4c9a966"
+checksum_source = "mise-versions"
+url = "https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-x86_64-unknown-linux-musl-v4.1.2.tgz"
+url_api = "https://api.github.com/repos/bbqsrc/cargo-ndk/releases/assets/280972292"
+
+[tools."github:bbqsrc/cargo-ndk"."platforms.macos-arm64"]
+checksum = "sha256:76d87f5f1bbbbe3980b979f7d1bdef00849dde11c669be243223942b296f5006"
+checksum_source = "mise-versions"
+url = "https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-aarch64-apple-darwin-v4.1.2.tgz"
+url_api = "https://api.github.com/repos/bbqsrc/cargo-ndk/releases/assets/280972298"
+
+[tools."github:bbqsrc/cargo-ndk"."platforms.macos-x64"]
+checksum = "sha256:ea30f5e7898ce0b1c7af89e0a2dd2db61c494d81ad1b36284f74f1ab5fd85956"
+checksum_source = "mise-versions"
+url = "https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-x86_64-apple-darwin-v4.1.2.tgz"
+url_api = "https://api.github.com/repos/bbqsrc/cargo-ndk/releases/assets/280972294"
+
+[tools."github:bbqsrc/cargo-ndk"."platforms.windows-arm64"]
+checksum = "sha256:85547886eb4d988c9e3b84db382dc9aeba271bd7fabc721b265abfb7038dc64a"
+checksum_source = "mise-versions"
+url = "https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-aarch64-pc-windows-msvc-v4.1.2.zip"
+url_api = "https://api.github.com/repos/bbqsrc/cargo-ndk/releases/assets/280972297"
+
+[tools."github:bbqsrc/cargo-ndk"."platforms.windows-x64"]
+checksum = "sha256:e2687c647748a8fb1c06981a4fc39376a5b5f640474db3f73de7ae247b7c55e0"
+checksum_source = "mise-versions"
+url = "https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-x86_64-pc-windows-msvc-v4.1.2.zip"
+url_api = "https://api.github.com/repos/bbqsrc/cargo-ndk/releases/assets/280972296"
+
+[[tools.gradle]]
+version = "9.9.3"
+backend = "aqua:gradle/gradle-distributions"
+specifiers = ["9.9.3"]
+
+[tools.gradle."platforms.linux-arm64"]
+checksum = "sha256:4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+checksum_source = "mise-versions"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.3/gradle-9.9.3-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/800784930"
+
+[tools.gradle."platforms.linux-arm64-musl"]
+checksum = "sha256:4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+checksum_source = "mise-versions"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.3/gradle-9.9.3-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/800784930"
+
+[tools.gradle."platforms.linux-x64"]
+checksum = "sha256:4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+checksum_source = "mise-versions"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.3/gradle-9.9.3-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/800784930"
+
+[tools.gradle."platforms.linux-x64-musl"]
+checksum = "sha256:4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+checksum_source = "mise-versions"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.3/gradle-9.9.3-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/800784930"
+
+[tools.gradle."platforms.macos-arm64"]
+checksum = "sha256:4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+checksum_source = "mise-versions"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.3/gradle-9.9.3-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/800784930"
+
+[tools.gradle."platforms.macos-x64"]
+checksum = "sha256:4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+checksum_source = "mise-versions"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.3/gradle-9.9.3-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/800784930"
+
+[tools.gradle."platforms.windows-arm64"]
+checksum = "sha256:4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+checksum_source = "mise-versions"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.3/gradle-9.9.3-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/800784930"
+
+[tools.gradle."platforms.windows-x64"]
+checksum = "sha256:4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b"
+checksum_source = "mise-versions"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.3/gradle-9.9.3-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/800784930"
+
 [[tools.mr-boxington]]
-version = "1.30.0"
+version = "2.0.1"
 backend = "packslip:github.com/jdx/mr-boxington"
-specifiers = ["1.30.0"]
+specifiers = ["2.0.1"]
 unsupported_platforms = ["macos-x64"]
 
 [tools.mr-boxington."platforms.linux-arm64"]
-checksum = "sha256:6317bb6780404e78c3b670d95e128c85871809dfc541882b2efaa34120f45e71"
-url = "https://github.com/jdx/mr-boxington/releases/download/v1.30.0/mbx-aarch64-unknown-linux-gnu.tar.gz"
+checksum = "sha256:faec27e9d539c047f0d6ac3e659acb73d156b9be3b42171201b3c5d752887bd7"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.0.1/mbx-aarch64-unknown-linux-gnu.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.linux-arm64-musl"]
-checksum = "sha256:900844b980f9e3daf778d38a19046281cc35e07108a9c821befef6130846df1f"
-url = "https://github.com/jdx/mr-boxington/releases/download/v1.30.0/mbx-aarch64-unknown-linux-musl.tar.gz"
+checksum = "sha256:37cfb4310d8b9d7cd72e013c8ac6489e2983818f30e9b35ac8158723d833b2b7"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.0.1/mbx-aarch64-unknown-linux-musl.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.linux-x64"]
-checksum = "sha256:f4992b401fe65744b7c6e7400933d2106da205b499405621d088051a31a8f3f2"
-url = "https://github.com/jdx/mr-boxington/releases/download/v1.30.0/mbx-x86_64-unknown-linux-gnu.tar.gz"
+checksum = "sha256:60e618def0d8d9ebabf91dfadc344d165f23d23365e22488a3cf39a92bd62a7b"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.0.1/mbx-x86_64-unknown-linux-gnu.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.linux-x64-musl"]
-checksum = "sha256:b523a9324d50fd434e355fc7a5af5f7155d62854dd6a5a74173d52655f168d45"
-url = "https://github.com/jdx/mr-boxington/releases/download/v1.30.0/mbx-x86_64-unknown-linux-musl.tar.gz"
+checksum = "sha256:e05794a84b9c8d7a246733ff3af49e51217a6b2f7ef50eb5685620d416e65047"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.0.1/mbx-x86_64-unknown-linux-musl.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.macos-arm64"]
-checksum = "sha256:d5b957216c8b61c2df91c9e7aaf5febd45ec74274a60d3714ebe316edc144543"
-url = "https://github.com/jdx/mr-boxington/releases/download/v1.30.0/mbx-aarch64-apple-darwin.tar.gz"
+checksum = "sha256:eb1843d66f58c9879a815c70006ba3a84dfe7996fab10ef2e2fdf4f134e35e92"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.0.1/mbx-aarch64-apple-darwin.tar.gz"
+signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
+repository_ids = { repository = "1340721957" }
+
+[tools.mr-boxington."platforms.windows-arm64"]
+checksum = "sha256:85bbb0d8bb940ded9b4f8c4a89187cdaf56c007d4699e33c01743d65b3fcbb69"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.0.1/mbx-aarch64-pc-windows-msvc.zip"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.windows-x64"]
-checksum = "sha256:2d709445957ea5dae95d51379aa9e7e575cfedb12c0d5731de4761a6972626f5"
-url = "https://github.com/jdx/mr-boxington/releases/download/v1.30.0/mbx-x86_64-pc-windows-msvc.zip"
+checksum = "sha256:211edbc30120a4b392a663eebc22842ba2dd2511e773e0e95d1aa0ce3d7345df"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.0.1/mbx-x86_64-pc-windows-msvc.zip"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
@@ -153,4 +277,4 @@ specifiers = ["1.100.0"]
 [tools.rust.options]
 components = "clippy,llvm-tools,rustfmt"
 profile = "minimal"
-targets = "aarch64-apple-ios,aarch64-apple-ios-sim,wasm32-unknown-unknown"
+targets = "wasm32-unknown-unknown"

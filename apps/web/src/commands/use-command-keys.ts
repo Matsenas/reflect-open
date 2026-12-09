@@ -21,7 +21,7 @@ const NATIVE_MACOS_MENU_COMMAND_IDS = new Set<AppCommandId>([
  */
 export function useCommandKeys(): void {
   const { platform } = useCoreServices()
-  const { commands, nativeMenu } = useAppServices()
+  const { commands, appMenu } = useAppServices()
 
   useEffect(() => {
     // Runs the command of `event`, in the phase that `history` names.
@@ -35,7 +35,7 @@ export function useCommandKeys(): void {
       }
       if (
         platform.isMacosDesktop &&
-        nativeMenu.isInstalled() &&
+        appMenu.isInstalled() &&
         NATIVE_MACOS_MENU_COMMAND_IDS.has(id)
       ) {
         return
@@ -55,8 +55,7 @@ export function useCommandKeys(): void {
 
     // The focused editor gets first refusal. meowdown's `Mod-k` consumes the
     // keydown (preventDefault) only when it turns a selection or the link at
-    // the caret into a link; the palette must not also open. When the editor
-    // has nothing to do it leaves the event alone and `Mod-k` falls through.
+    // the caret into a link; otherwise `Mod-k` falls through to the palette.
     function onKeyDown(event: KeyboardEvent): void {
       if (!event.defaultPrevented) {
         run(event, false)
@@ -70,5 +69,5 @@ export function useCommandKeys(): void {
     })
     window.addEventListener('keydown', onKeyDown, { signal: controller.signal })
     return () => controller.abort()
-  }, [commands, nativeMenu, platform])
+  }, [commands, appMenu, platform])
 }

@@ -11,6 +11,10 @@ import {
 import { cn } from '@/lib/utils.ts'
 import { useAppServices } from '@/services/services-provider.tsx'
 
+const START_INSET_PX = 12
+
+const CARD_TOP_BORDER_PX = 1
+
 /**
  * Every bundled third-party component with its license. The parent must give
  * this element a bounded height.
@@ -19,7 +23,7 @@ export function LicenseList({ className }: { className?: string | undefined }): 
   return (
     <Suspense
       fallback={
-        <div className={cn('flex items-center justify-center', className)}>
+        <div className={cn('reflect-loading flex items-center justify-center', className)}>
           <Spinner />
         </div>
       }
@@ -36,14 +40,16 @@ function LoadedLicenseList({ className }: { className?: string | undefined }): R
 /**
  * One card with a row per component, in file order. A row expands in place to
  * show the license text. The list is virtualized and only expanded rows render
- * their text, because rendering every text puts over a megabyte of text in the
- * DOM.
+ * their text, because rendering every text puts all license text in the DOM.
  */
 export function LicenseEntries({
   licenses,
   className,
 }: {
   licenses: Licenses
+  /**
+   * Classes for the scroll container: its size and inline padding.
+   */
   className?: string | undefined
 }): ReactElement {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
@@ -61,9 +67,16 @@ export function LicenseEntries({
 
   return (
     <div ref={scrollRef} className={cn('min-h-0 scroll-fade overflow-y-auto', className)}>
-      <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
-        {/* The card is the direct parent, so the scroll container is passed explicitly. */}
-        <Virtualizer data={licenses.entries} scrollRef={scrollRef} bufferSize={600}>
+      <div
+        className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm"
+        style={{ marginTop: START_INSET_PX }}
+      >
+        <Virtualizer
+          data={licenses.entries}
+          scrollRef={scrollRef}
+          bufferSize={600}
+          startMargin={START_INSET_PX + CARD_TOP_BORDER_PX}
+        >
           {(entry, index) => {
             const key = getEntryKey(entry)
             const expanded = open.has(key)
@@ -91,6 +104,9 @@ export function LicenseEntries({
           }}
         </Virtualizer>
       </div>
+      {/* Space under the card, clear of the mobile chrome. It is not padding on
+          the container: virtua sizes its viewport by the content box. */}
+      <div aria-hidden className="pb-chrome-safe-offset-3" />
     </div>
   )
 }

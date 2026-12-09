@@ -1,5 +1,5 @@
 /**
- * `@reflect/core` — the TypeScript business-logic layer.
+ * `@reflect/core`: the TypeScript business-logic layer.
  *
  * Per the architecture conventions, all reads, orchestration, AI/provider
  * calls, and privacy guards live here; the Rust shell provides only native
@@ -10,7 +10,7 @@
  */
 export {
   createIpcBridgeService,
-  INDEX_WRITTEN_EVENT,
+  INDEX_COMMITTED_EVENT,
   listenNow,
   type CommandArgs,
   type CommandName,
@@ -21,6 +21,8 @@ export type { Unlisten } from './unlisten.ts'
 export { combineStores, deriveStore, type Store, WritableStore } from './store.ts'
 
 export { type HapticsService } from './ipc/haptics-service.ts'
+export { type DiagnosticsService } from './ipc/diagnostics-service.ts'
+export { type NetworkService } from './ipc/network-service.ts'
 export { type AudioRecorderFinalSegment } from './audio/audio-recorder-service.ts'
 export { type IcloudStatus } from './ipc/icloud-native-service.ts'
 export {
@@ -50,6 +52,7 @@ export {
 export { classifyRemote, githubRepoOf, redactRemoteUrl, type GitRemote } from './sync/remote-url.ts'
 export { type GitHostCredentialService } from './sync/git-host-credential-service.ts'
 export { isICloudRoot } from './sync/icloud-sync-service.ts'
+export type { ICloudStallService } from './sync/icloud-stall-service.ts'
 export { type GistPublishService } from './sync/gist-publish-service.ts'
 export { isMobilePlatform, type AppPlatform } from './ports/platform-facts.ts'
 export { createSystemClock, type ClockService, type TimerHandle } from './ports/clock-service.ts'
@@ -95,7 +98,6 @@ export {
   type AttachmentService,
 } from './documents/attachment-service.ts'
 export {
-  INITIAL_NOTE_SNAPSHOT,
   type NoteContentOrigin,
   type NoteSession,
   type NoteSessionEditor,
@@ -141,13 +143,6 @@ export {
   type NoteRowService,
 } from './documents/note-row-service.ts'
 export { updatePinOrder } from './documents/pin-order.ts'
-export { type OpenDocumentsService } from './documents/open-documents-service.ts'
-export { type RenameCoordinator } from './documents/title-rename-service.ts'
-export {
-  createDocumentBinding,
-  type DocumentBinding,
-  type DocumentView,
-} from './documents/document-binding.ts'
 export { type ResolvedArchivedPost } from './embeds/x-archive-service.ts'
 export { marketingVersion } from './ports/app-version.ts'
 export { reachWebStorage, type StorageService } from './ports/storage-service.ts'
@@ -207,13 +202,18 @@ export {
   type AiProviderConfigService,
   type NewAiProvider,
 } from './ai/ai-provider-config-service.ts'
+export { type ChatGptBrowser, type ChatGptEntryStatus } from './ai/chatgpt/chatgpt-auth-service.ts'
+export { CHATGPT_MANAGE_USAGE_URL } from './ai/chatgpt/chatgpt-middleware.ts'
 export { type EmbedStatus, type EmbedProgress } from './embeddings/embedding-runtime-service.ts'
 export {
   type RetrievalHit,
   type RetrievalService,
   type RetrieveOptions,
 } from './embeddings/retrieval-service.ts'
-export { type SemanticSearchService } from './embeddings/semantic-search-service.ts'
+export {
+  type EmbeddingProgress,
+  type SemanticSearchService,
+} from './embeddings/semantic-search-service.ts'
 export { errorMessage, isAppError, toAppError, AppError } from './errors.ts'
 export {
   dailyPath,
@@ -287,7 +287,9 @@ export {
   type WeekStartDay,
   type GraphColor,
   type AiProviderId,
+  type ApiKeyAiProviderId,
   type AiProviderConfig,
+  type ChatGptProviderConfig,
   type HostedAiProviderConfig,
   type AiPrompt,
   type AiPromptMode,
@@ -354,8 +356,10 @@ export { createAppStoreService, type AppStoreService } from './ipc/app-store-ser
 export { createAssetStoreService } from './graph/asset-store-service.ts'
 export {
   AI_PROVIDERS,
+  API_KEY_AI_PROVIDERS,
   aiProvider,
   aiModelLabel,
+  providerModels,
   aiProviderRequiresApiKey,
   type AiProviderInfo,
   type AiModelOption,
@@ -405,6 +409,7 @@ export {
   type AudioMemoSession,
   type AudioMemoSessionState,
 } from './audio/audio-memo-service.ts'
+export { type FailedAudioMemo } from './audio/audio-memo-transcription-service.ts'
 export {
   type MobileAudioMemoService,
   type MobileAudioMemoSession,
@@ -478,16 +483,9 @@ export {
 } from './indexing/index.ts'
 export { groupTaskContexts, type TaskContext, type TaskGroup } from './tasks/group-tasks.ts'
 export { type OpenTask } from './tasks/open-task.ts'
-export { resolveTaskEdit, type TaskDraftResolution } from './tasks/task-content.ts'
-export { getTaskKey, isSameTask } from './tasks/task-identity.ts'
 export { type InsertTaskTarget } from './tasks/task-insert-target.ts'
 export { previousTaskKey, todaysDailyTarget } from './tasks/task-navigation.ts'
 export { withDraftDueDate } from './tasks/task-schedule-content.ts'
-export {
-  withoutReopenedTasks,
-  type RecentlyCompleted,
-  type TaskAction,
-  type TaskService,
-  type TaskWriteResult,
-} from './tasks/task-service.ts'
+export type { TaskCommands } from './tasks/task-commands.ts'
+export { type TaskService } from './tasks/task-service.ts'
 export { composeVisibleTaskGroups, type TaskFilters } from './tasks/task-visibility.ts'

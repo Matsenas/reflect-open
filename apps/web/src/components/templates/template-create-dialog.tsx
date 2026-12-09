@@ -6,13 +6,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog.tsx'
 import { useNoteTemplates } from '@/providers/note-templates-provider.tsx'
-import { lazy, Suspense, useState, type ReactElement } from 'react'
+import { lazy, Suspense, type ReactElement } from 'react'
 
 /**
  * The "New template" dialog (docs/porting/note-templates.md): name it, and the
  * file lands at `templates/<slug>.md` seeded with the name as its H1, opened
  * in the normal editor to fill in. Creating the first template also creates
- * the `templates/` folder — the graph is never seeded with one.
+ * the `templates/` folder; the graph is never seeded with one.
  */
 
 const TemplateCreateForm = lazy(async () => {
@@ -22,23 +22,12 @@ const TemplateCreateForm = lazy(async () => {
 
 export function TemplateCreateDialog(): ReactElement {
   const { createOpen, closeTemplateCreate } = useNoteTemplates()
-  const [showForm, setShowForm] = useState(createOpen)
-
-  if (createOpen && !showForm) {
-    setShowForm(true)
-  }
-
   return (
     <Dialog
       open={createOpen}
       onOpenChange={(isOpen) => {
         if (!isOpen) {
           closeTemplateCreate()
-        }
-      }}
-      onOpenChangeComplete={(isOpen) => {
-        if (!isOpen) {
-          setShowForm(false)
         }
       }}
     >
@@ -51,7 +40,7 @@ export function TemplateCreateDialog(): ReactElement {
             </DialogDescription>
           </DialogHeader>
 
-          {showForm ? <TemplateCreateForm onClose={closeTemplateCreate} /> : null}
+          <TemplateCreateForm onClose={closeTemplateCreate} />
         </DialogContent>
       </Suspense>
     </Dialog>

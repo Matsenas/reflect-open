@@ -11,7 +11,7 @@ surface.
 (mobile shell: tabs, stack, keyboard bridge, settings primitives), Plan 21/22
 (the sync + settings substrate the chat history rides beside).
 **Unlocks:** mobile audio-memo transcription (BYOK keys on device), the
-search-results-grounded chat entry from the All tab (the V1-mobile
+search-results-grounded chat entry from the All tab (the Reflect Classic mobile
 interaction, a later wave; asking the typed text from All shipped 2026-11-02,
 see decision 2), mobile AI actions (summarize/rewrite) when the desktop write wave
 lands.
@@ -130,7 +130,7 @@ search: the `embed_unsupported.rs` stand-in reports the `unsupported` status.
    dedicated `chat` route is a root tab (`MobileTab = 'daily' | 'all' |
    'tasks' | 'chat'`), not a stacked card: the conversation survives tab
    switches (provider state already guarantees this) and is one tap away.
-   The V1-mobile "chat over the current search results" entry from the All
+   The Reflect Classic mobile "chat over the current search results" entry from the All
    tab is real and worth keeping *later* — as an additional entry point that
    seeds the same session, not a different chat.
 
@@ -159,12 +159,12 @@ search: the `embed_unsupported.rs` stand-in reports the `unsupported` status.
    > All from another tab returns to it, in place and with the list beneath
    > it so Back lands on All, and tapping All again, or double-tapping it
    > (search focused), goes back to the list.
-3. **Lexical-only, stated honestly.** Mobile passes
-   `semanticSearchEnabled: false` into `streamChat` unconditionally —
-   regardless of the (per-device) setting — so `search_notes` runs
-   `mode: 'lexical'` and the tool description tells the model it's keyword
-   search. Never rely on hybrid's degrade-on-error to absorb the missing
-   embed runtime.
+3. **Search mode follows the runtime, stated honestly.** Mobile chat takes
+   the desktop path: `search_notes` runs `mode: 'hybrid'` only when the
+   (per-device) setting is on and the embedding runtime is `ready`, else
+   `mode: 'lexical'`, and the tool description tells the model which one it
+   gets. Never rely on hybrid's degrade-on-error to absorb a missing embed
+   runtime.
 4. **Providers are configured per device.** The Chat screen with no configured
    provider renders a CTA to Settings → AI. Keys are validated on entry
    (`validate-key.ts`, over `providerFetch`), stored only under
@@ -284,9 +284,9 @@ search: the `embed_unsupported.rs` stand-in reports the `unsupported` status.
   afterward), asks a question about their notes from the All tab, and
   watches the answer stream in with tool chips and tappable `[[wiki link]]`
   citations.
-- `search_notes` on mobile is lexical: tool description says keyword search,
-  and a payload assertion shows `mode: 'lexical'` even when the settings
-  document has `semanticSearchEnabled: true`.
+- `search_notes` on mobile follows contract 3: hybrid with the setting on
+  and the runtime `ready`, lexical (keyword search in the tool description)
+  otherwise.
 - A `private: true` note never appears in results and `read_notes` returns
   the structured refusal — existing core tests stay green, one mobile-mount
   integration test proves the wiring.

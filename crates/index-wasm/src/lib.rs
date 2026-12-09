@@ -10,8 +10,8 @@ use reflect_index::{
     INDEX_READ_COMMANDS, INDEX_WRITE_COMMANDS, IndexCommands, IndexConnections, IndexEvents,
     IndexSession,
 };
-use reflect_types::events::EventName;
-use reflect_types::{AppError, AppResult, FileMeta};
+use reflect_types::events::{EventName, IndexCommitted};
+use reflect_types::{AppError, AppResult, EmbeddedChunk, FileMeta};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -20,28 +20,26 @@ use serde::{Deserialize, Serialize};
 const ROOT: &str = "/wasm-index";
 
 /// The commands of this host alone. Three need the caller: the host has no
-/// graph root and no file system. `test_query` reads any table, for tests.
+/// graph root and no file system. `test_query` reads any table, and
+/// `test_embed_apply` writes a chunk set with its vectors, for tests.
 const HOST_COMMANDS: &[&str] = &[
     "index_open",
     "index_reconcile_scan",
     "note_move_indexed",
     "test_query",
+    "test_embed_apply",
 ];
-
-fn schema_error(err: reflect_index_schema::SchemaError) -> AppError {
-    AppError::io(err.to_string())
-}
 
 /// One in-memory connection: queries run on the writer.
 struct MemoryConnections;
 
 impl IndexConnections for MemoryConnections {
     fn open_writer(&self, _root: &Path) -> AppResult<Connection> {
-        let mut conn = reflect_index_schema::open_in_memory().map_err(schema_error)?;
+        let mut conn = reflect_index_schema::open_in_memory()?;
         // The wasm build of SQLite leaves foreign keys off, and the write path
         // relies on `ON DELETE CASCADE`.
         conn.execute_batch("PRAGMA foreign_keys=ON;")?;
-        reflect_index_schema::migrate(&mut conn).map_err(schema_error)?;
+        reflect_index_schema::migrate(&mut conn)?;
         let foreign_keys: bool = conn.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
         if !foreign_keys {
             return Err(AppError::io("the index needs SQLite foreign keys"));
@@ -77,8 +75,8 @@ impl EventQueue {
 }
 
 impl IndexEvents for EventQueue {
-    fn index_written(&self) {
-        self.push(EventName::IndexWritten, serde_json::Value::Null);
+    fn index_committed(&self, commit: &IndexCommitted) {
+        self.push(EventName::IndexCommitted, serde_json::json!(commit));
     }
 
     fn note_moved(&self, from: &str, to: &str) {
@@ -104,6 +102,14 @@ struct ReconcileScanArgs {
 struct TestQueryArgs {
     sql: String,
     params: Vec<serde_json::Value>,
+}
+
+/// The arguments of `test_embed_apply`: a note's complete chunk set.
+#[derive(Deserialize)]
+struct TestEmbedApplyArgs {
+    path: String,
+    chunks: Vec<EmbeddedChunk>,
+    generation: u64,
 }
 
 fn parse_args<T: serde::de::DeserializeOwned>(command: &str, args_json: &str) -> AppResult<T> {
@@ -148,6 +154,19 @@ impl Index {
                     reflect_index::run_query(conn, &sql, &params)
                 })?)
             }
+            "test_embed_apply" => {
+                let TestEmbedApplyArgs {
+                    path,
+                    chunks,
+                    generation,
+                } = parse_args(command, args_json)?;
+                json_reply(
+                    &self
+                        .session
+                        .apply_embeddings(generation, &path, &chunks)
+                        .map(drop)?,
+                )
+            }
             _ => {
                 let read_generation = self.session.read_generation()?;
                 IndexCommands::new(&self.session, &self.events, read_generation)
@@ -165,8 +184,11 @@ impl Index {
     ) -> AppResult<()> {
         let reflect_types::commands::note_move_indexed::Args { request, .. } =
             parse_args("note_move_indexed", args_json)?;
-        self.session.move_note(Path::new(ROOT), &request, rename)?;
-        self.events.index_written();
+        let seq = self.session.move_note(Path::new(ROOT), &request, rename)?;
+        self.events.index_committed(&IndexCommitted {
+            seq,
+            paths: Some(vec![request.from.clone(), request.to.clone()]),
+        });
         self.events.note_moved(&request.from, &request.to);
         Ok(())
     }
@@ -277,7 +299,7 @@ mod tests {
         let index = Index::default();
         let generation = open(&index);
         let args = format!(r#"{{"note":{NOTE},"generation":{generation}}}"#);
-        assert_eq!(index.call("index_apply", &args).unwrap(), "null");
+        assert_eq!(index.call("index_apply", &args).unwrap(), r#"{"seq":1}"#);
         assert_eq!(paths(&index), r#"[{"path":"notes/a.md"}]"#);
         let hits = index
             .call(
@@ -304,14 +326,11 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, AppError::Io { .. }), "{error:?}");
         assert_eq!(paths(&index), r#"[{"path":"notes/a.md"}]"#);
-        assert_eq!(
-            index.take_events().unwrap(),
-            r#"[{"event":"index:written","payload":null}]"#
-        );
+        assert_eq!(index.take_events().unwrap(), "[]");
         index.move_note(&args, || Ok(())).unwrap();
         assert_eq!(
             index.take_events().unwrap(),
-            r#"[{"event":"index:written","payload":null},{"event":"note:moved","payload":{"from":"notes/a.md","to":"notes/b.md"}}]"#
+            r#"[{"event":"index:committed","payload":{"paths":["notes/a.md","notes/b.md"],"seq":4}},{"event":"note:moved","payload":{"from":"notes/a.md","to":"notes/b.md"}}]"#
         );
         assert_eq!(index.take_events().unwrap(), "[]");
         assert_eq!(paths(&index), r#"[{"path":"notes/b.md"}]"#);

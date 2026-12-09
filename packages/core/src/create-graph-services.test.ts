@@ -80,13 +80,14 @@ function sessionDeps(core: TestCoreServices) {
       icloudNative,
       fileChanges,
       indexLifecycle,
-      openDocuments: core.openDocuments,
+      noteSessions: core.noteSessions,
       activity,
       clock,
       logger,
       progress: core.progress,
     },
     icloudDownload: { icloudNative, activity, clock, logger },
+    icloudStall: { icloudNative, clock, storage: core.storage, logger },
   }
 }
 

@@ -81,7 +81,9 @@ function RoutedScreen(): ReactElement {
   return <AllNotesScreen tag={route.kind === 'allNotes' ? route.tag : null} />
 }
 
-/** Navigates to the already-active route — the sidebar-click-while-here case. */
+/**
+ * Navigates to the already-active route, the sidebar-click-while-here case.
+ */
 function ReArrive(): ReactElement {
   const { navigate } = useRouterActions()
   return (
@@ -271,7 +273,7 @@ describe('AllNotesScreen', () => {
     expect(scroller.scrollTop).toBe(400)
 
     // Same-route navigation pushes no entry, but the router clears the saved
-    // offset and bumps arrivalSeq — the list must re-anchor, not stay put.
+    // offset and bumps arrivalSeq, the list must re-anchor, not stay put.
     await view.getByTestId('re-arrive').click()
 
     await vi.waitFor(() => expect(scroller.scrollTop).toBe(0))
@@ -280,7 +282,7 @@ describe('AllNotesScreen', () => {
 
   it('renders rows from a warm cache without a refetch', async () => {
     // The app client uses staleTime: Infinity, so returning to All Notes with
-    // fresh cached data commits exactly one render — no fetch, no follow-up.
+    // fresh cached data commits exactly one render, no fetch, no follow-up.
     // virtua windows against its parent (the scroll container) and measures it a
     // microtask later, so the rows arrive a tick after that lone render. The
     // regression guarded here is a permanently blank list, not the tick.
@@ -399,7 +401,7 @@ describe('AllNotesScreen — selection and bulk trash', () => {
     const view = await renderScreen()
     await expect.element(view.getByText('Health Stacked')).toBeInTheDocument()
 
-    // Clicking the row body (the snippet, not a button) selects without opening.
+    // The row body (the snippet, not a button) selects without opening.
     await view.getByText('Shop your health goals.').click()
     expect(probedRoute(view)).toEqual({ kind: 'allNotes', tag: null })
     const trashButton = view.getByRole('button', { name: /Trash \(1\)/ })
@@ -408,7 +410,6 @@ describe('AllNotesScreen — selection and bulk trash', () => {
       view.getByRole('group', { name: 'Filter by tag' }).element().previousElementSibling,
     ).toBe(trashButton.element())
 
-    // ⌘-click a second row extends the selection.
     await view.getByText('Dandelion chocolate.').click({ modifiers: ['ControlOrMeta'] })
     await expect.element(view.getByRole('button', { name: /Trash \(2\)/ })).toBeInTheDocument()
     expect(openedNoteWindows(view)).toEqual([])
@@ -426,8 +427,6 @@ describe('AllNotesScreen — selection and bulk trash', () => {
     })
     await expect.element(view.getByText('Note A')).toBeInTheDocument()
 
-    // Click the first row's body (the snippet), then Shift-click the third →
-    // the whole range is selected (the row passes the modifier through).
     await view.getByText('alpha').click()
     await view.getByText('charlie').click({ modifiers: ['Shift'] })
 
@@ -454,6 +453,35 @@ describe('AllNotesScreen — selection and bulk trash', () => {
     await userEvent.keyboard('{Enter}')
     expect(probedRoute(view)).toEqual({ kind: 'note', path: 'notes/health.md' })
     expect(openedNoteWindows(view)).toEqual([])
+    await view.unmount()
+  })
+
+  it('keeps the keyboard-selected row in full view below the sticky header', async () => {
+    const view = await renderScreen({ notes: manyNoteRows })
+    await expect.element(view.getByText('Note 0', { exact: true })).toBeInTheDocument()
+    const scroller = view.getByTestId('all-notes-scroll').element()
+    const header = view.getByText('Subject', { exact: true }).element().parentElement!
+    // Whether the selected row shows whole, between the header and the scroller bottom.
+    const isSelectedRowInView = (): boolean => {
+      const row = scroller.querySelector('[aria-pressed="true"]')?.closest('[data-note-path]')
+      if (row == null) {
+        return false
+      }
+      const { top, bottom } = row.getBoundingClientRect()
+      return (
+        top >= header.getBoundingClientRect().bottom - 1 &&
+        bottom <= scroller.getBoundingClientRect().bottom + 1
+      )
+    }
+
+    for (let step = 0; step < 30; step++) {
+      await userEvent.keyboard('{ArrowDown}')
+      await expect.poll(isSelectedRowInView).toBe(true)
+    }
+    for (let step = 0; step < 29; step++) {
+      await userEvent.keyboard('{ArrowUp}')
+      await expect.poll(isSelectedRowInView).toBe(true)
+    }
     await view.unmount()
   })
 
@@ -496,7 +524,6 @@ describe('AllNotesScreen — selection and bulk trash', () => {
     await view.getByText('Dandelion chocolate.').click({ modifiers: ['ControlOrMeta'] })
     await view.getByRole('button', { name: /Trash \(2\)/ }).click()
 
-    // Confirm, then the two notes go to the trash via `note_delete`.
     await expect.element(page.getByText('Trash 2 notes?')).toBeInTheDocument()
     await page.getByRole('button', { name: 'Trash', exact: true }).click()
 
@@ -505,7 +532,7 @@ describe('AllNotesScreen — selection and bulk trash', () => {
       expect(deleteNote).toHaveBeenCalledWith('notes/tokyo.md', 1)
     })
     expect(view.core.noteFile.trashed()).toEqual(['notes/health.md', 'notes/tokyo.md'])
-    // Optimistic removal: the rows leave at once — the test harness has no file
+    // Optimistic removal: the rows leave at once, the test harness has no file
     // watcher to drive the reindex that would otherwise refresh the list.
     await expectLocatorToHaveCount(view.getByText('Health Stacked'), 0)
     expect(view.getByText('Tokyo Gâteau').query()).toBeNull()
@@ -520,6 +547,76 @@ describe('AllNotesScreen — selection and bulk trash', () => {
     await userEvent.keyboard('{ControlOrMeta>}{Backspace}{/ControlOrMeta}')
 
     await expect.element(page.getByText('Trash 1 note?')).toBeInTheDocument()
+    await view.unmount()
+  })
+
+  it('right-click on an unselected row pins only that row and keeps the selection', async () => {
+    const view = await renderScreen()
+    const contextMenu = view.appServices.contextMenu
+    await expect.element(view.getByText('Health Stacked')).toBeInTheDocument()
+
+    await view.getByText('Shop your health goals.').click()
+    await view.getByText('Dandelion chocolate.').click({ button: 'right' })
+
+    await vi.waitFor(() => expect(contextMenu.popups()).toHaveLength(1))
+    expect(view.getByRole('button', { name: /Trash \(1\)/ }).query()).not.toBeNull()
+    contextMenu.select('pin')
+    await vi.waitFor(() => {
+      expect(view.core.noteFile.files().get('notes/tokyo.md')).toMatch(/^pinned: /m)
+    })
+    expect(view.core.noteFile.files().get('notes/health.md')).not.toContain('pinned')
+    await view.unmount()
+  })
+
+  it('right-click inside a multi-selection asks to trash the whole selection', async () => {
+    const view = await renderScreen()
+    const contextMenu = view.appServices.contextMenu
+    await expect.element(view.getByText('Health Stacked')).toBeInTheDocument()
+
+    await view.getByText('Shop your health goals.').click()
+    await view.getByText('Dandelion chocolate.').click({ modifiers: ['ControlOrMeta'] })
+    await view.getByText('Dandelion chocolate.').click({ button: 'right' })
+
+    await vi.waitFor(() => expect(contextMenu.popups()).toHaveLength(1))
+    contextMenu.select('trash')
+    await expect.element(page.getByText('Trash 2 notes?')).toBeInTheDocument()
+    await view.unmount()
+  })
+
+  it('right-click on an unselected row trashes only that row and keeps the selection', async () => {
+    const view = await renderScreen()
+    const contextMenu = view.appServices.contextMenu
+    await expect.element(view.getByText('Health Stacked')).toBeInTheDocument()
+
+    await view.getByText('Shop your health goals.').click()
+    await view.getByText('Dandelion chocolate.').click({ button: 'right' })
+
+    await vi.waitFor(() => expect(contextMenu.popups()).toHaveLength(1))
+    contextMenu.select('trash')
+    await expect.element(page.getByText('Trash 1 note?')).toBeInTheDocument()
+    await page.getByRole('button', { name: 'Trash', exact: true }).click()
+
+    await expectLocatorToHaveCount(view.getByText('Tokyo Gâteau'), 0)
+    expect(view.core.noteFile.trashed()).toEqual(['notes/tokyo.md'])
+    await expect.element(view.getByRole('button', { name: /Trash \(1\)/ })).toBeInTheDocument()
+    await view.unmount()
+  })
+
+  it('opens the menu without the private toggle when the index read fails', async () => {
+    const view = await renderScreen()
+    const contextMenu = view.appServices.contextMenu
+    vi.spyOn(view.core.indexQuery, 'getNote').mockRejectedValue(new Error('index closed'))
+    await expect.element(view.getByText('Health Stacked')).toBeInTheDocument()
+
+    await view.getByText('Dandelion chocolate.').click({ button: 'right' })
+
+    await vi.waitFor(() => expect(contextMenu.popups()).toHaveLength(1))
+    const ids = contextMenu
+      .popups()[0]!
+      .filter((item) => item.type === 'action')
+      .map((item) => item.id)
+    expect(ids).toContain('pin')
+    expect(ids).not.toContain('toggle-private')
     await view.unmount()
   })
 

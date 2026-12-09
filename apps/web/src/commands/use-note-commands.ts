@@ -6,6 +6,7 @@ import {
   routeForPath,
 } from '@reflect/app'
 import { noteEditorHandleFor } from '@/editor/editor-handle-registry.ts'
+import { printNote } from '@/lib/print-note.ts'
 import { useAppServices, useCoreServices } from '@/services/services-provider.tsx'
 import { useCommandHandler } from './use-commands.ts'
 
@@ -45,14 +46,12 @@ export function useNoteCommands(path: string | null): void {
           await services.noteActions.togglePrivate(path)
         },
   )
-  // `GistPublishService.publish` owns the progress line and the failure
-  // surface; `publishGistAndCopyLink` owns the "link copied" confirmation.
   useCommandHandler(
     'note.publishGist',
     path === null ? undefined : () => publishGistAndCopyLink(services, app, path),
   )
-  // Native file picker, then a markdown link per file at the caret: the
-  // keyboard-native twin of dropping a file on the note.
+  // The keyboard twin of dropping a file on the note: a markdown link per
+  // picked file at the caret.
   useCommandHandler(
     'note.attachFile',
     path === null
@@ -60,7 +59,7 @@ export function useNoteCommands(path: string | null): void {
       : () => attachFilesToNote(services, app.dialog, () => noteEditorHandleFor(path)),
   )
   // Id-shaped, so the link survives renames; the first copy mints the
-  // frontmatter id. `copyNoteDeepLink` owns all feedback.
+  // frontmatter id.
   useCommandHandler(
     'note.copyDeepLink',
     path === null ? undefined : () => copyNoteDeepLink(services, app, path),
@@ -69,5 +68,14 @@ export function useNoteCommands(path: string | null): void {
   useCommandHandler(
     'note.copyPath',
     path === null ? undefined : () => copyNotePath(services, app, path),
+  )
+  // In the daily stream `path` is the focused day, so only that day prints.
+  useCommandHandler(
+    'note.print',
+    path === null
+      ? undefined
+      : () => {
+          printNote(path)
+        },
   )
 }

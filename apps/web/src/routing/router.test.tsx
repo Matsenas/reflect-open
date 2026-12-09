@@ -8,7 +8,7 @@ import {
 } from '@reflect/core/testing'
 import { renderHookInApp, renderInApp } from '@/test-utils/render-in-app.tsx'
 import type { Route } from '@reflect/app'
-import { RouterFreeze, useRouterActions, useRouterHandlers, useRouterState } from './router.tsx'
+import { ScreenProvider, useRouterActions, useRouterState, useScreenScroll } from './router.tsx'
 import { noop } from '@ocavue/utils'
 
 /**
@@ -22,7 +22,7 @@ function routerHook(
   return renderHookInApp(
     () => ({
       state: useRouterState(),
-      handlers: useRouterHandlers(),
+      handlers: useScreenScroll(),
       actions: useRouterActions(),
     }),
     {
@@ -56,7 +56,7 @@ describe('router', () => {
     expect(result.current.state.route).toEqual({ kind: 'note', path: 'notes/a.md' })
     expect(result.current.state.arrivalSeq).toBe(2)
     expect(result.current.state.arrivalFocusEditor).toBe(true)
-    expect(result.current.state.backRoute).toEqual({ kind: 'daily', date: '2026-06-08' })
+    expect(result.current.state.back?.route).toEqual({ kind: 'daily', date: '2026-06-08' })
     expect(appServices.navigation.get().route).toEqual({ kind: 'note', path: 'notes/a.md' })
 
     await act(() => result.current.actions.back())
@@ -77,14 +77,14 @@ describe('router', () => {
   it('a new mount starts a fresh history', async () => {
     const first = await routerHook()
     await act(() => first.result.current.actions.navigate({ kind: 'tasks' }))
-    await act(() => first.result.current.handlers.saveScrollState(40))
+    await act(() => first.result.current.handlers.saveScroll(40))
     await first.unmount()
 
     const { result } = await routerHook(undefined, first.core)
     expect(result.current.state.route).toEqual({ kind: 'today' })
     expect(result.current.state.canBack).toBe(false)
     expect(result.current.state.arrivalSeq).toBe(0)
-    expect(result.current.handlers.savedScroll()).toBeNull()
+    expect(result.current.handlers.loadScroll()).toBeNull()
   })
 
   it('records the note it starts on as a visit', async () => {
@@ -100,30 +100,30 @@ describe('router', () => {
 
   it('restores a saved scroll offset on back/forward, per entry', async () => {
     const { result } = await routerHook()
-    await act(() => result.current.handlers.saveScrollState(120)) // scrolling on today
+    await act(() => result.current.handlers.saveScroll(120)) // scrolling on today
     await act(() => result.current.actions.navigate({ kind: 'note', path: 'notes/a.md' }))
-    expect(result.current.handlers.savedScroll()).toBeNull() // fresh entry: no offset yet
+    expect(result.current.handlers.loadScroll()).toBeNull() // fresh entry: no offset yet
 
-    await act(() => result.current.handlers.saveScrollState(40))
+    await act(() => result.current.handlers.saveScroll(40))
     await act(() => result.current.actions.back())
-    expect(result.current.handlers.savedScroll()).toBe(120) // today's offset restored
+    expect(result.current.handlers.loadScroll()).toBe(120) // today's offset restored
 
     await act(() => result.current.actions.forward())
-    expect(result.current.handlers.savedScroll()).toBe(40) // the note's own offset
+    expect(result.current.handlers.loadScroll()).toBe(40) // the note's own offset
   })
 
   it('can clear the active entry scroll offset without changing routes', async () => {
     const { result } = await routerHook()
     const entryId = result.current.state.entryId
     const arrivals = result.current.state.arrivalSeq
-    await act(() => result.current.handlers.saveScrollState(120))
+    await act(() => result.current.handlers.saveScroll(120))
 
-    await act(() => result.current.handlers.clearScrollState())
+    await act(() => result.current.handlers.clearScroll())
 
     expect(result.current.state.route).toEqual({ kind: 'today' })
     expect(result.current.state.entryId).toBe(entryId)
     expect(result.current.state.arrivalSeq).toBe(arrivals)
-    expect(result.current.handlers.savedScroll()).toBeNull()
+    expect(result.current.handlers.loadScroll()).toBeNull()
   })
 
   it('saves scroll on the entry on screen while a transition is pending', async () => {
@@ -138,11 +138,11 @@ describe('router', () => {
       suspended = true
       return then(...args)
     }
-    let committed: ReturnType<typeof useRouterHandlers> | null = null
+    let committed: ReturnType<typeof useScreenScroll> | null = null
     let actions: ReturnType<typeof useRouterActions> | null = null
     function Screen(): ReactElement {
       const state = useRouterState()
-      const handlers = useRouterHandlers()
+      const handlers = useScreenScroll()
       const routerActions = useRouterActions()
       useEffect(() => {
         committed = handlers
@@ -164,15 +164,15 @@ describe('router', () => {
     actions!.navigate({ kind: 'tasks' })
     await expect.poll(() => suspended).toBe(true)
     await expect.element(view.getByTestId('screen')).toMatchTextContent('today')
-    committed!.saveScrollState(120) // scrolling today while tasks loads
+    committed!.saveScroll(120) // scrolling today while tasks loads
 
     resolveTasks()
     await expect.element(view.getByTestId('screen')).toMatchTextContent('tasks')
-    expect(committed!.savedScroll()).toBeNull()
+    expect(committed!.loadScroll()).toBeNull()
 
     actions!.back()
     await expect.element(view.getByTestId('screen')).toMatchTextContent('today')
-    expect(committed!.savedScroll()).toBe(120)
+    expect(committed!.loadScroll()).toBe(120)
   })
 
   it('useRouterActions does not re-render on navigation', async () => {
@@ -191,40 +191,33 @@ describe('router', () => {
     expect(result.current).toBe(actions)
   })
 
-  it('RouterFreeze pins what a background subtree sees until it surfaces', async () => {
-    let router: ReturnType<typeof useRouterActions> | null = null
-    function Capture(): null {
-      router = useRouterActions()
+  it('ScreenProvider saves the scroll of a covered screen on its own entry', async () => {
+    let covered: ReturnType<typeof useScreenScroll> | null = null
+    function Probe(): null {
+      const scroll = useScreenScroll()
+      useEffect(() => {
+        covered = scroll
+      }, [scroll])
       return null
     }
-    function Probe(): ReactElement {
-      const { route, arrivalSeq } = useRouterState()
-      return <div data-testid="frozen-probe">{`${route.kind}:${arrivalSeq}`}</div>
-    }
-    function Harness({ frozen }: { frozen: boolean }): ReactElement {
+    function Harness(): ReactElement {
+      const state = useRouterState()
       return (
-        <>
-          <Capture />
-          <RouterFreeze frozen={frozen}>
-            <Probe />
-          </RouterFreeze>
-        </>
+        <ScreenProvider entry={state.back ?? state} focused={state.back === null}>
+          <Probe />
+        </ScreenProvider>
       )
     }
 
-    const view = await renderInApp(<Harness frozen={false} />)
-    await expect.element(view.getByTestId('frozen-probe')).toMatchTextContent('today:0')
+    const { appServices } = await renderInApp(<Harness />)
+    const { navigation } = appServices
+    await act(() => navigation.navigate({ kind: 'note', path: 'notes/a.md' }))
+    covered!.saveScroll(120)
+    expect(covered!.loadScroll()).toBe(120)
+    expect(navigation.loadScroll()).toBeNull()
 
-    // Covered by a pushed note (the mobile stack hides it): navigations must
-    // not reach it — the daily surface would read the arrivalSeq bump as a
-    // re-arrival and re-anchor its scroll while hidden.
-    await view.rerender(<Harness frozen={true} />)
-    router!.navigate({ kind: 'note', path: 'notes/a.md' })
-    await expect.element(view.getByTestId('frozen-probe')).toMatchTextContent('today:0')
-
-    // Surfacing again resumes the live value.
-    await view.rerender(<Harness frozen={false} />)
-    await expect.element(view.getByTestId('frozen-probe')).toMatchTextContent('note:1')
+    await act(() => navigation.back())
+    expect(navigation.loadScroll()).toBe(120)
   })
 
   describe('note moves (Plan 17)', () => {

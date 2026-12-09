@@ -15,15 +15,19 @@ import { OpenAiRegionSelect } from './openai-region-select.tsx'
 
 interface AiProviderRowProps {
   config: AiProviderConfig
-  /** Whether this entry is the (resolved) app-wide default. */
+  /**
+   * Whether this entry is the (resolved) app-wide default.
+   */
   isDefault: boolean
-  /** Make this entry the app-wide default. */
   onMakeDefault: (id: string) => void
-  /** Change the default model used by this provider entry. */
   onSetDefaultModel: (id: string, model: string) => void
-  /** Change an OpenAI entry's data-residency region (undefined = global). */
+  /**
+   * Change an OpenAI entry's data-residency region (undefined = global).
+   */
   onSetOpenAiRegion: (id: string, region: OpenAiRegion | undefined) => void
-  /** Remove the entry and its keychain secret; rejects on failure. */
+  /**
+   * Remove the entry and its keychain secret; rejects on failure.
+   */
   onRemove: (id: string) => Promise<void>
 }
 
@@ -44,7 +48,7 @@ export function AiProviderRow({
   const { operations } = useAppServices()
   const provider = aiProvider(config.provider)
   const providerLabel = provider.label
-  const modelLabel = aiModelLabel(config.provider, config.model)
+  const modelLabel = aiModelLabel(config, config.model)
   const name = `${providerLabel} — ${modelLabel}`
   const showKeyHint = aiProviderRequiresApiKey(config.provider) || config.keyHint !== ''
 
@@ -82,7 +86,6 @@ export function AiProviderRow({
       </div>
       <ModelCombobox
         value={config.model}
-        provider={config.provider}
         models={provider.models}
         onChange={(model) => onSetDefaultModel(config.id, model)}
         ariaLabel={`Default model for ${providerLabel}`}

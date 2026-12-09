@@ -2,7 +2,8 @@ import { lazy, type ReactElement } from 'react'
 import { useToday } from '@/lib/use-today.ts'
 import { MobileDaily } from '@/mobile/screens/daily.tsx'
 import { MobileNote } from '@/mobile/screens/note.tsx'
-import type { AllNotesFilters, Route } from '@reflect/app'
+import { useScreenEntry } from '@/routing/router.tsx'
+import type { AllNotesFilters } from '@reflect/app'
 
 const MobileAllNotes = lazy(async () => {
   const { MobileAllNotes } = await import('@/mobile/screens/all-notes.tsx')
@@ -31,19 +32,17 @@ const MobileTasks = lazy(async () => {
 
 interface MobileScreenProps {
   /**
-   * The route this screen renders. A prop rather than `useRouterState()` because
-   * the stack ({@link MobileStack}) keeps more than one screen mounted at a
-   * time — the current route plus the screen a back-swipe would reveal.
+   * The All tab's search text, owned by the shell so it survives navigation.
    */
-  route: Route
-  /** The All tab's search text (owned by the shell — survives navigation). */
   allQuery: string
   onAllQueryChange: (query: string) => void
-  /** The All tab's badge filters (owned by the shell — survive navigation). */
+  /**
+   * The All tab's badge filters, owned by the shell so they survive navigation.
+   */
   allFilters: AllNotesFilters
   onAllFiltersChange: (filters: AllNotesFilters) => void
   /**
-   * The Tasks tab's search text (owned by the shell — survives navigation).
+   * The Tasks tab's search text, owned by the shell so it survives navigation.
    */
   tasksQuery: string
   onTasksQueryChange: (query: string) => void
@@ -51,14 +50,11 @@ interface MobileScreenProps {
 
 /**
  * The mobile route switch (Plan 19): the same typed `Route` history desktop
- * uses, one screen per route — the daily spine, notes, the All
- * tab (which also hosts `search` entries), the Tasks tab, and the pushed
- * Chat / Settings / Graphs cards. Today is `useToday()`'s **live** date, so
- * an app left open overnight rolls to the new day's note at midnight instead
- * of editing yesterday's.
+ * uses, one screen per route. Today is `useToday()`'s live date, so an app
+ * left open overnight rolls to the new day's note at midnight instead of
+ * editing yesterday's.
  */
 export function MobileScreen({
-  route,
   allQuery,
   onAllQueryChange,
   allFilters,
@@ -66,6 +62,7 @@ export function MobileScreen({
   tasksQuery,
   onTasksQueryChange,
 }: MobileScreenProps): ReactElement {
+  const { route } = useScreenEntry()
   const today = useToday()
 
   switch (route.kind) {

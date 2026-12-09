@@ -5,11 +5,14 @@ import {
   useTranscriptionFormat,
   useTranscriptionPrompt,
 } from '@/providers/settings-provider.tsx'
+import { FailedTranscriptionsField } from './failed-transcriptions-field.tsx'
 import { SettingsSection } from './section.tsx'
 import { SettingsSwitchField } from './switch-field.tsx'
 import { SettingsTextareaField } from './textarea-field.tsx'
 
-/** Preferences for recording enrichment after the raw audio is safely stored. */
+/**
+ * Preferences for recording enrichment after the raw audio is safely stored.
+ */
 export function AudioMemosSection(): ReactElement {
   const transcriptionFormat = useTranscriptionFormat()
   const transcriptionPrompt = useTranscriptionPrompt()
@@ -34,6 +37,7 @@ export function AudioMemosSection(): ReactElement {
         normalize={normalizeTranscriptionPrompt}
         onSave={(transcriptionPrompt) => settingsService.update({ transcriptionPrompt })}
       />
+      <FailedTranscriptionsField />
     </SettingsSection>
   )
 }

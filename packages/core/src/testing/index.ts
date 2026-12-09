@@ -58,6 +58,8 @@ export {
   type TestNote,
 } from './database.ts'
 export {
+  TEST_EMBED_DIMENSIONS,
+  TEST_EMBED_MODEL,
   createTestEmbeddingIndexService,
   createTestEmbeddingRuntimeService,
   createTestRetrievalService,
@@ -146,19 +148,22 @@ export {
 export {
   createTestAiKeyValidationService,
   createTestAssetDescriberService,
-  createTestPageDescriberService,
-  createTestTranscriptionService,
+  createTestChatGptAuth,
   createTestLanguageModelService,
+  createTestPageDescriberService,
+  createTestModelStream,
+  createTestModelTextStream,
+  createTestTranscriptionService,
   type TestAiKeyValidationService,
   type TestAssetDescriberService,
   type TestAssetDescriberSource,
+  type TestLanguageModelCall,
+  type TestLanguageModelService,
+  type TestLanguageModelSource,
   type TestPageDescriberService,
   type TestPageDescriberSource,
   type TestTranscriptionService,
   type TestTranscriptionSource,
-  type TestLanguageModelCall,
-  type TestLanguageModelService,
-  type TestLanguageModelSource,
 } from './ai.ts'
 export { createTestSecretStoreService, type TestSecretStoreService } from './secrets.ts'
 export {
@@ -189,20 +194,20 @@ export {
   createTestPersistenceFlushService,
   type TestPersistenceFlushService,
 } from './persistence-flush.ts'
-export {
-  createTestFileChangeService,
-  type TestFileChangeService,
-  type TestFileChangeServiceOptions,
-} from './file-change.ts'
+export { createTestFileChangeService, type TestFileChangeService } from './file-change.ts'
 export {
   createTestAppStoreService,
   createTestHapticsService,
   createTestIapService,
+  createTestNetworkService,
+  createTestScreenService,
   createTestWebAuthService,
   type AppStoreCall,
   type TestAppStoreService,
   type TestHapticsService,
   type TestIapService,
+  type TestNetworkService,
+  type TestScreenService,
   type TestWebAuthService,
 } from './plugins.ts'
 export {
@@ -235,7 +240,7 @@ export {
   type TestAttachmentService,
   type TestAttachmentServiceOptions,
 } from './attachments.ts'
-export { makeOpenTask } from './tasks.ts'
+export { makeOpenTask, TestTaskIndex } from './tasks.ts'
 export {
   createTestNoteSession,
   type NoteSessionCall,
@@ -243,6 +248,10 @@ export {
   type TestNoteSessionOptions,
   createTestNoteMoveService,
   type TestNoteMoveService,
+  createTestNoteDocumentService,
+  createTestNoteSessionService,
+  type TestNoteSessionService,
+  typeIntoSession,
 } from './documents.ts'
 export {
   createTestAppStoreEnvironmentService,

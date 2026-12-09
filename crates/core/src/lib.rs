@@ -4,12 +4,15 @@
 
 pub mod background_task;
 pub mod capture;
+mod chatgpt;
 pub mod contacts;
 mod db;
 pub mod editor_link_preview;
+pub mod embed;
 pub mod fs;
 mod git;
 pub mod icloud;
+mod json_store;
 mod link_preview;
 pub mod logging;
 pub mod recents;
@@ -17,22 +20,8 @@ mod secrets;
 pub mod settings;
 pub mod web_fetch;
 
-// The watcher and the embedding runtime are desktop capabilities, and Intel
-// macOS has no embedding runtime either: other platforms swap in stand-ins
-// with the same `Core` methods.
-#[cfg(not(any(
-    target_os = "android",
-    target_os = "ios",
-    all(target_os = "macos", target_arch = "x86_64")
-)))]
-pub mod embed;
-#[cfg(any(
-    target_os = "android",
-    target_os = "ios",
-    all(target_os = "macos", target_arch = "x86_64")
-))]
-#[path = "embed_unsupported.rs"]
-pub mod embed;
+// The watcher is a desktop capability: mobile swaps in a stand-in with the
+// same `Core` methods.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod watcher;
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -81,9 +70,7 @@ pub struct CoreConfig {
 /// The result of [`Core::dispatch`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
-    /// A serialized JSON value.
     Json(String),
-    /// Raw bytes.
     Bytes(Vec<u8>),
 }
 
@@ -92,18 +79,17 @@ pub enum Reply {
 pub struct Core {
     /// The open graph session.
     pub graph: GraphState,
-    /// The open index session.
     pub index: IndexSession,
-    /// The native background assertions.
     pub background_tasks: BackgroundTaskState,
     /// The file watcher over the open graph.
     pub watcher: watcher::WatcherState,
-    /// The embedding runtime.
     pub embed: embed::EmbedState,
-    /// The running Reflect V1 import's cancellation flag.
+    /// The running Reflect Classic import's cancellation flag.
     pub import_cancel: ImportCancel,
     /// The in-flight streamed asset uploads.
     pub asset_uploads: AssetUploads,
+    /// The ChatGPT sign-ins and tokens.
+    chatgpt: chatgpt::ChatGptAuth,
     config: CoreConfig,
     host: Arc<dyn Host>,
     runtime: tokio::runtime::Runtime,
@@ -115,6 +101,12 @@ impl Core {
         // SAFETY: a shell builds its core once, at startup, before any
         // command can run a libgit2 operation on another thread.
         unsafe { reflect_git::set_network_timeouts() };
+        // SAFETY: as above.
+        #[cfg(unix)]
+        if let Err(error) = unsafe { reflect_git::register_transports() } {
+            // The app runs without Git: only the sync fails.
+            tracing::error!("{error}");
+        }
         reflect_git::configure_libgit2();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -128,6 +120,10 @@ impl Core {
             embed: Default::default(),
             import_cancel: ImportCancel::default(),
             asset_uploads: AssetUploads::default(),
+            chatgpt: reflect_chatgpt::ChatGpt::new(
+                chatgpt::Keychain,
+                reflect_chatgpt::Endpoints::default(),
+            ),
             config,
             host,
             runtime,

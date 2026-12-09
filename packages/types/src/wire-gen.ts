@@ -286,6 +286,32 @@ export type ChatConversation = {
   updatedMs: number
 }
 
+/**  The account a sign-in connected. */
+export type ChatGptAccount = {
+  email: string
+  name: string
+  /**  Whether the user granted plan use (`chatgpt.tokens.use.direct`). */
+  planEnabled: boolean
+}
+
+/**  One model the account lists. */
+export type ChatGptModel = {
+  id: string
+  label: string
+}
+
+/**  A started sign-in: the attempt to finish and the page to open. */
+export type ChatGptSignInStarted = {
+  attemptId: string
+  url: string
+}
+
+/**  A valid access token and whether it may use the plan. */
+export type ChatGptToken = {
+  accessToken: string
+  planEnabled: boolean
+}
+
 /**
  *  One persisted exchange: the user message and everything the assistant did
  *  in response. The JSON columns are opaque strings here — the TS store owns
@@ -418,12 +444,6 @@ export type ChromeTitle =
    */
   | { kind: 'month'; text: string; month: string }
 
-/**  The content hash and model of one stored embedding chunk. */
-export type ChunkHash = {
-  contentHash: string
-  modelId: string
-}
-
 /**  One embedding chunk near a query vector. */
 export type ChunkHit = {
   /**  The path of the note that holds the chunk. */
@@ -434,6 +454,20 @@ export type ChunkHit = {
   isPrivate: boolean
   /**  The cosine distance to the query vector; 0 is identical. */
   distance: number
+}
+
+/**
+ *  One chunk of a note for `embed_note_chunks`, built in TS (`@reflect/core`
+ *  chunker). A chunk whose hash already has a row under the runtime's model
+ *  keeps its vector and refreshes its metadata. The runtime embeds every other
+ *  chunk.
+ */
+export type ChunkToEmbed = {
+  heading: string | null
+  posFrom: number
+  posTo: number
+  text: string
+  contentHash: string
 }
 
 /**
@@ -512,6 +546,12 @@ export type Commands = {
       notesOnly: boolean
     }
     result: number
+  }
+  icloud_first_pending: {
+    args: {
+      root: string
+    }
+    result: string | null
   }
   icloud_request_downloads: {
     args: {
@@ -659,6 +699,45 @@ export type Commands = {
     }
     result: string
   }
+  chatgpt_sign_in_start: {
+    args: {
+      configId: string
+      forceConsent: boolean
+      redirect: string | null
+    }
+    result: ChatGptSignInStarted
+  }
+  chatgpt_sign_in_finish: {
+    args: {
+      attemptId: string
+    }
+    result: ChatGptAccount
+  }
+  chatgpt_sign_in_cancel: {
+    args: {
+      attemptId: string
+    }
+    result: null
+  }
+  chatgpt_access_token: {
+    args: {
+      configId: string
+      rejected: string | null
+    }
+    result: ChatGptToken
+  }
+  chatgpt_models: {
+    args: {
+      configId: string
+    }
+    result: ChatGptModel[]
+  }
+  chatgpt_remove: {
+    args: {
+      configId: string
+    }
+    result: null
+  }
   embed_status: {
     args: Record<string, never>
     result: EmbedStatus
@@ -667,11 +746,27 @@ export type Commands = {
     args: Record<string, never>
     result: EmbedStatus
   }
-  embed_texts: {
+  embed_unload: {
+    args: Record<string, never>
+    result: null
+  }
+  embed_model_downloaded: {
+    args: Record<string, never>
+    result: boolean
+  }
+  embed_query: {
     args: {
-      texts: string[]
+      text: string
     }
-    result: number[][]
+    result: number[]
+  }
+  embed_note_chunks: {
+    args: {
+      path: string
+      chunks: ChunkToEmbed[]
+      generation: number
+    }
+    result: number
   }
   watch_start: {
     args: Record<string, never>
@@ -796,7 +891,7 @@ export type Commands = {
       path: string
       generation: number | null
     }
-    result: string
+    result: NoteRead
   }
   note_read_local: {
     args: {
@@ -812,6 +907,7 @@ export type Commands = {
       generation: number
       checkContents: boolean | null
       expectedContents: string | null
+      rejectMismatch: boolean | null
     }
     result: NoteWriteOutcome
   }
@@ -988,27 +1084,27 @@ export type Commands = {
       note: IndexedNote
       generation: number
     }
-    result: null
+    result: IndexCommit
   }
   index_apply_batch: {
     args: {
       notes: IndexedNote[]
       generation: number
     }
-    result: null
+    result: IndexCommit
   }
   index_remove: {
     args: {
       path: string
       generation: number
     }
-    result: null
+    result: IndexCommit
   }
   index_clear: {
     args: {
       generation: number
     }
-    result: null
+    result: IndexCommit
   }
   index_move: {
     args: {
@@ -1017,11 +1113,19 @@ export type Commands = {
       generation: number
       toAddress: MovedNoteAddress
     }
-    result: null
+    result: IndexCommit
   }
   index_touch: {
     args: {
       entries: IndexTouch[]
+      generation: number
+    }
+    result: IndexCommit
+  }
+  index_announce: {
+    args: {
+      seq: number
+      paths: string[] | null
       generation: number
     }
     result: null
@@ -1053,21 +1157,6 @@ export type Commands = {
     args: {
       path: string
       visitedMs: number
-      generation: number
-    }
-    result: null
-  }
-  embed_apply: {
-    args: {
-      path: string
-      chunks: EmbeddedChunk[]
-      generation: number
-    }
-    result: null
-  }
-  embed_remove: {
-    args: {
-      path: string
       generation: number
     }
     result: null
@@ -1141,15 +1230,9 @@ export type Commands = {
     }
     result: string[]
   }
-  index_embeddable_paths: {
+  index_embeddable_notes: {
     args: Record<string, never>
-    result: string[]
-  }
-  embed_chunk_hashes: {
-    args: {
-      path: string
-    }
-    result: ChunkHash[]
+    result: EmbeddableNote[]
   }
   index_list_notes: {
     args: {
@@ -1170,9 +1253,10 @@ export type Commands = {
   }
   index_tasks: {
     args: {
-      checked: boolean
+      checked: boolean | null
+      paths: string[] | null
     }
-    result: TaskRow[]
+    result: TaskRead
   }
   index_resolve_wiki: {
     args: {
@@ -1333,6 +1417,10 @@ export type Commands = {
     args: Record<string, never>
     result: null
   }
+  flush_windows: {
+    args: Record<string, never>
+    result: null
+  }
   open_note_window: {
     args: {
       deepLink: string
@@ -1347,7 +1435,15 @@ export type Commands = {
     args: Record<string, never>
     result: null
   }
+  reveal_main_window: {
+    args: Record<string, never>
+    result: null
+  }
   toggle_devtools: {
+    args: Record<string, never>
+    result: null
+  }
+  reveal_logs: {
     args: Record<string, never>
     result: null
   }
@@ -1411,6 +1507,18 @@ export type Commands = {
     args: NoArgs
     result: null
   }
+  'plugin:network|status': {
+    args: NoArgs
+    result: NetworkStatus
+  }
+  'plugin:mobile-dialog|confirm': {
+    args: DialogConfirmArgs
+    result: boolean
+  }
+  'plugin:screen|keep_awake': {
+    args: ScreenKeepAwakeArgs
+    result: null
+  }
   'plugin:app-store|get_environment': {
     args: NoArgs
     result: AppStoreEnvironmentReply
@@ -1445,6 +1553,10 @@ export type Commands = {
   }
   'host.open_url': {
     args: HostOpenUrlArgs
+    result: null
+  }
+  'host.share_logs': {
+    args: NoArgs
     result: null
   }
 }
@@ -1495,7 +1607,7 @@ export type ContactsAuthorization =
   /**  No Contacts framework on this platform. */
   | 'unavailable'
 
-/**  The directories and user agent the iOS shell starts the core with. */
+/**  The directories and user agent a native shell starts the core with. */
 export type CoreStartConfig = {
   appDataDir: string | null
   documentDir: string | null
@@ -1515,6 +1627,21 @@ export type DailyNoteRow = {
 }
 
 /**
+ *  `plugin:mobile-dialog|confirm` arguments: an alert with a title, a
+ *  message, and two buttons. The result is whether the user chose `confirm`.
+ */
+export type DialogConfirmArgs = {
+  title: string
+  message: string
+  /**  The label of the confirm button. */
+  confirm: string
+  /**  The label of the cancel button. */
+  cancel: string
+  /**  The confirm button is red and is not the default. */
+  destructive: boolean
+}
+
+/**
  *  Byte counts for an active model download. Absent until the download
  *  starts (cache probing, or a cached model that skips downloading); after
  *  the last byte it stays at 100% through the model-load phase.
@@ -1528,32 +1655,27 @@ export type EmbedStatus =
   /**  No model loaded yet; `embed_ensure` will download/load it. */
   | { status: 'uninitialized' }
   /**
-   *  Download/load in progress (first run downloads ~90MB). The runtime
+   *  Download/load in progress (the first run downloads the model). The runtime
    *  keeps the latest byte counts, so polls and `embed:status` events
    *  report the same progress.
    */
   | { status: 'loading'; progress?: EmbedProgress | undefined }
-  /**  `embed_texts` is ready; `model` is recorded per vector (rebuild key). */
+  /**
+   *  `embed_query` and `embed_note_chunks` are ready; `model` is recorded per
+   *  vector (rebuild key).
+   */
   | { status: 'ready'; model: string }
   /**  Load failed; semantic search is unavailable (lexical still works). */
   | { status: 'failed'; message: string }
   /**  This platform or CPU has no embedding runtime. */
   | { status: 'unsupported' }
 
-/**
- *  One chunk of a note, built in TS (`@reflect/core` chunker). `vector` is
- *  present only for new/changed chunks — `None` means "this chunk's hash
- *  already has a row; keep its vector, refresh its metadata" (positions and
- *  headings shift when text moves above an unchanged chunk).
- */
-export type EmbeddedChunk = {
-  heading: string | null
-  posFrom: number
-  posTo: number
-  text: string
-  contentHash: string
-  modelId: string
-  vector: number[] | null
+/**  One note that gets embeddings, with the state a backfill compares. */
+export type EmbeddableNote = {
+  path: string
+  fileHash: string
+  /**  Whether the note has embedding chunks. */
+  embedded: boolean
 }
 
 /**
@@ -1566,11 +1688,10 @@ export type EventName =
   /**  Asks the frontend for one full reconcile pass. Carries no payload. */
   | 'index:reconcile'
   /**
-   *  Fired after a note-projection write commits. Secondary note windows run
-   *  no indexer of their own and refetch their index-backed queries on this
-   *  signal.
+   *  Fired after note-projection writes committed, with an
+   *  [`IndexCommitted`]. Every window hears it.
    */
-  | 'index:written'
+  | 'index:committed'
   /**
    *  Fired after a note's rows move to a new path (an in-app rename or an
    *  id-healed external one), with `{ "from": ..., "to": ... }`.
@@ -1688,7 +1809,7 @@ export type GraphImportSummary = {
    *  name is held by a differing existing file — a genuine same-name file,
    *  or one the filesystem merely aliases to the same path
    *  (case-insensitive APFS folds `Füße.md`/`füsse.md`/`füße.md` together;
-   *  the V1 export keeps them distinct notes). Renamed assets have the
+   *  the Reflect Classic export keeps them distinct notes). Renamed assets have the
    *  imported notes' `assets/…` links rewritten to the suffixed name.
    */
   renamedFiles: number
@@ -1831,6 +1952,24 @@ export type IcloudSweepOutcome = {
   copies: string[]
   /**  Conflicts resolved without user interaction. */
   autoResolved: number
+}
+
+/**  What a write of the index projection committed. */
+export type IndexCommit = {
+  /**
+   *  The commit sequence of the index after the write: the number of
+   *  projection write transactions the running index session committed.
+   *  Absent when the generation was stale, so nothing was written.
+   */
+  seq: number | null
+}
+
+/**  The payload of [`EventName::IndexCommitted`]. */
+export type IndexCommitted = {
+  /**  A commit sequence of the index that covers the announced writes. */
+  seq: number
+  /**  The notes whose rows changed, or `None` when any note may have. */
+  paths: string[] | null
 }
 
 /**
@@ -2008,7 +2147,7 @@ export type LocalNoteRead =
 
 /**
  *  A confirmation the shell shows before it sends the item's intent: an
- *  action sheet (a popover on iPad) with one destructive button and Cancel.
+ *  alert with one destructive button and Cancel.
  */
 export type MenuConfirm = {
   title: string
@@ -2029,7 +2168,7 @@ export type MenuItem =
       title: string
       /**  An SF Symbol name. */
       icon?: string | null | undefined
-      destructive?: boolean | null | undefined
+      destructive: boolean
       disabled?: boolean | null | undefined
       /**  Shows a checkmark. */
       checked?: boolean | null | undefined
@@ -2076,6 +2215,15 @@ export type MovedNoteAddress = {
   basenameKey: string
   /**  Set only for a calendar-valid `daily/YYYY-MM-DD.md` destination. */
   dailyDate: string | null
+}
+
+/**  `plugin:network|status` result, and the `plugin:network:changed` payload. */
+export type NetworkStatus = {
+  /**
+   *  The connection costs the user money or data: cellular, a personal
+   *  hotspot, or Low Data Mode.
+   */
+  expensive: boolean
 }
 
 /**  The arguments of a command that takes none. */
@@ -2136,6 +2284,14 @@ export type NotePrivacy = {
   isPrivate: boolean
 }
 
+/**  A note's text as the `note_read` command returns it. */
+export type NoteRead = {
+  /**  The note's markdown, with `\n` line endings. */
+  content: string
+  /**  Lowercase hex SHA-256 of `content`. */
+  hash: string
+}
+
 /**  The core fields of one note row. */
 export type NoteRow = {
   path: string
@@ -2149,15 +2305,41 @@ export type NoteRow = {
   gistStale: boolean
 }
 
+/**  One note with the tasks that a read selected from it. */
+export type NoteTasks = {
+  path: string
+  /**
+   *  Lowercase hex SHA-256 of the note text that the tasks were projected
+   *  from, read with `\n` line endings.
+   */
+  hash: string
+  title: string
+  dailyDate: string | null
+  isPinned: boolean
+  /**  The explicit `pinned: <n>` order of the note. */
+  pinnedOrder: number | null
+  /**  When the note's row last changed (epoch ms). */
+  updatedAt: number
+  /**  In no fixed order. */
+  tasks: TaskRow[]
+}
+
 /**  What a note write left on disk. */
 export type NoteWriteOutcome = {
   /**  The note's on-disk mtime (epoch ms) after the call. */
   modifiedMs: number | null
   /**
    *  The full note text now on disk, when the note had moved past the
-   *  expected revision and the file holds something other than `contents`.
+   *  expected revision and the file holds something other than `contents`:
+   *  the merge of both, or the file's own text when the write rejects a
+   *  mismatch.
    */
   merged: string | null
+  /**
+   *  Lowercase hex SHA-256 of the note text now on disk, read with `\n`
+   *  line endings.
+   */
+  hash: string
 }
 
 /**  A pinned note in the iPad sidebar. */
@@ -2396,6 +2578,14 @@ export type ScanOrphan = {
   storedHash: string
 }
 
+/**
+ *  `plugin:screen|keep_awake` arguments: whether the web app needs the screen
+ *  to stay on.
+ */
+export type ScreenKeepAwakeArgs = {
+  keepAwake: boolean
+}
+
 /**  One search hit, before the frontend derives its display fields. */
 export type SearchHitRow = {
   path: string
@@ -2559,22 +2749,33 @@ export type TagFacet = {
   count: number
 }
 
-/**  One task row with the fields of its note that the task list shows. */
+/**  The result of one read of the tasks. */
+export type TaskRead = {
+  /**
+   *  A commit sequence of the index that the state of `notes` covers: the
+   *  rows hold every write up to it, and may hold later ones.
+   */
+  seq: number
+  /**  The notes with a selected task, by path. */
+  notes: NoteTasks[]
+}
+
+/**  One task of a note. */
 export type TaskRow = {
-  notePath: string
-  /**  The stored address of the task: JSON text that the frontend decodes. */
-  astPath: string
+  /**
+   *  The address of the task: the child indexes from the root of the note's
+   *  Markdown tree down to the task's list item.
+   */
+  astPath: number[]
   markdown: string
-  /**  The stored breadcrumbs: JSON text that the frontend decodes. */
-  breadcrumbs: string
+  /**
+   *  The headings above the task, then the labels of its ancestor list
+   *  items, outermost first, as Markdown.
+   */
+  breadcrumbs: string[]
   checked: boolean
-  noteTitle: string
-  dailyDate: string | null
-  isPinned: boolean
-  /**  The explicit `pinned: <n>` order of the note. */
-  pinnedOrder: number | null
-  /**  When the note's row last changed (epoch ms). */
-  updatedAt: number
+  /**  The first `[[YYYY-MM-DD]]` link of the task, or `None`. */
+  dueDate: string | null
 }
 
 /**  One template. */
@@ -2745,12 +2946,11 @@ export type IndexWriteCommand =
   | 'index_clear'
   | 'index_move'
   | 'index_touch'
+  | 'index_announce'
   | 'index_meta_set'
   | 'chat_message_save'
   | 'chat_conversation_delete'
   | 'note_visit_record'
-  | 'embed_apply'
-  | 'embed_remove'
 
 /**
  * The name of every command that reads the index.
@@ -2768,8 +2968,7 @@ export type IndexReadCommand =
   | 'index_path_taken'
   | 'index_asset_owners'
   | 'index_person_owners'
-  | 'index_embeddable_paths'
-  | 'embed_chunk_hashes'
+  | 'index_embeddable_notes'
   | 'index_list_notes'
   | 'index_recent_notes'
   | 'index_note_tags'

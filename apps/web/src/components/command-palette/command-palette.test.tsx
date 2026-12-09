@@ -11,14 +11,17 @@ import type {
   WikiSuggestion,
 } from '@reflect/core'
 import {
+  TEST_EMBED_MODEL,
   createTestDatabaseService,
   createTestCoreServices,
   createTestEmbeddingRuntimeService,
   createTestNoteFileService,
+  createTestPlatformService,
   createTestRetrievalService,
 } from '@reflect/core/testing'
 import { useRouterState } from '@/routing/router.tsx'
 import { expectLocatorToHaveCount } from '@/test-utils/expect.ts'
+import { MOD_KEY } from '@/test-utils/mod-key.ts'
 import { renderInApp } from '@/test-utils/render-in-app.tsx'
 import { CommandPalette } from './command-palette.tsx'
 import { PaletteProvider, usePalette } from './palette-provider.tsx'
@@ -33,9 +36,8 @@ const retrieve = vi.fn<RetrievalService['retrieve']>()
  * Receives the `reflect://` link of every note window a test opens.
  */
 const openNoteWindow = vi.fn<(deepLink: string) => MaybePromise<boolean>>()
-// The model is absent by default: the palette is exactly the lexical surface
-// it was before Plan 09 (hybrid mode is additive). The gating tests flip both
-// halves of the hybrid opt-in.
+// The model is absent by default: the palette is the lexical surface only.
+// The gating tests flip both halves of the hybrid opt-in.
 let embedReady = false
 let semanticEnabled = false
 /**
@@ -91,6 +93,7 @@ function RouteProbe(): ReactNode {
 async function renderPalette(query: string, handlers?: Partial<Record<AppCommandId, () => void>>) {
   const core = createTestCoreServices({
     database: createTestDatabaseService(),
+    platform: createTestPlatformService({ isApplePlatform: MOD_KEY.metaKey }),
     suggestions: {
       suggestWikiTargets,
       suggestWikiLinkTargets: () => ({
@@ -104,7 +107,7 @@ async function renderPalette(query: string, handlers?: Partial<Record<AppCommand
     retrieval: createTestRetrievalService({ retrieve }),
     embeddingRuntime: createTestEmbeddingRuntimeService({
       status: embedReady
-        ? { status: 'ready', model: 'all-MiniLM-L6-v2' }
+        ? { status: 'ready', model: TEST_EMBED_MODEL }
         : { status: 'uninitialized' },
     }),
     noteFile: createTestNoteFileService({ files }),
@@ -169,7 +172,7 @@ describe('CommandPalette', () => {
     const { view } = await renderPalette('')
     await expect.element(view.getByText('Recent One')).toBeInTheDocument()
     await expect.element(view.getByText('Recent', { exact: true })).toBeInTheDocument()
-    expect(view.getByText('Commands').query()).toBeNull() // recall feed only (decided)
+    expect(view.getByText('Commands').query()).toBeNull() // recall feed only
   })
 
   it('leaves the note on screen out of the recent notes', async () => {
@@ -189,12 +192,26 @@ describe('CommandPalette', () => {
     expect(view.getByText('Note B').query()).toBeNull()
   })
 
-  it('ends a typed query with an Ask row that leads to Settings with no AI provider', async () => {
+  it('pins an Ask row under a typed query that leads to Settings with no AI provider', async () => {
     suggestWikiTargets.mockResolvedValue([])
     searchWithFilters.mockResolvedValue([])
     const { view } = await renderPalette('pricing plans')
     await expect.element(view.getByText('No results')).toBeInTheDocument()
     await view.getByText('Ask “pricing plans”').click()
+    await expect
+      .element(view.getByTestId('route'))
+      .toMatchTextContent(JSON.stringify({ kind: 'settings', page: 'main' }))
+    expect(view.getByTestId('palette-overlay').query()).toBeNull()
+  })
+
+  it('the Chat shortcut activates the Ask row while a note is highlighted', async () => {
+    suggestWikiTargets.mockResolvedValue([])
+    searchWithFilters.mockResolvedValue([
+      hit({ path: 'notes/rust.md', title: 'Rust Notes', snippet: null, dailyDate: null }),
+    ])
+    const { view } = await renderPalette('rust')
+    await expect.element(view.getByText('Rust Notes')).toBeInTheDocument()
+    await userEvent.keyboard('{ControlOrMeta>}j{/ControlOrMeta}')
     await expect
       .element(view.getByTestId('route'))
       .toMatchTextContent(JSON.stringify({ kind: 'settings', page: 'main' }))
@@ -300,7 +317,7 @@ describe('CommandPalette', () => {
     suggestWikiTargets.mockResolvedValue([])
     searchWithFilters.mockResolvedValue([])
     const { view } = await renderPalette('> toggle theme')
-    await expect.element(view.getByText('Toggle theme')).toBeInTheDocument()
+    await expect.element(view.getByText('Toggle Theme')).toBeInTheDocument()
     expect(view.getByText('Notes', { exact: true }).query()).toBeNull()
   })
 
@@ -308,7 +325,7 @@ describe('CommandPalette', () => {
     suggestWikiTargets.mockResolvedValue([])
     searchWithFilters.mockResolvedValue([])
     const { view, core } = await renderPalette('> go to today')
-    const row = view.getByText('Go to today')
+    const row = view.getByText('Go to Today')
     await expect.element(row).toBeInTheDocument()
     const item = row.element().closest('[role="option"]')
     for (const key of formatBinding('Mod-d', core.platform.isApplePlatform)) {
@@ -338,6 +355,40 @@ describe('CommandPalette', () => {
 
     await userEvent.keyboard('{Enter}')
     await expect.element(view.getByTestId('route')).toMatchTextContent('2026-06-08')
+  })
+
+  it('keeps the previous rows while the next query is in flight', async () => {
+    suggestWikiTargets.mockResolvedValue([])
+    searchWithFilters.mockResolvedValue([
+      hit({ path: 'notes/rust.md', title: 'Rust Notes', snippet: null, dailyDate: null }),
+    ])
+    const { view } = await renderPalette('rust')
+    await expect.element(view.getByText('Rust Notes')).toBeInTheDocument()
+
+    const pending = Promise.withResolvers<never[]>()
+    searchWithFilters.mockImplementation(() => pending.promise)
+    await userEvent.keyboard('y')
+    await vi.waitFor(() => {
+      expect(searchWithFilters.mock.calls.at(-1)?.[0]).toMatchObject({ text: 'rusty' })
+    })
+    expect(view.getByText('Rust Notes').query()).not.toBeNull()
+  })
+
+  it('hides the filtered rows while the search for an unfiltered edit is in flight', async () => {
+    suggestWikiTargets.mockResolvedValue([])
+    searchWithFilters.mockResolvedValue([
+      hit({ path: 'notes/w.md', title: 'Work log', dailyDate: null, snippet: null }),
+    ])
+    const { view } = await renderPalette('is:daily')
+    await expect.element(view.getByText('Work log')).toBeInTheDocument()
+
+    const pending = Promise.withResolvers<never[]>()
+    searchWithFilters.mockImplementation(() => pending.promise)
+    await userEvent.keyboard('{Backspace}')
+    await vi.waitFor(() => {
+      expect(searchWithFilters.mock.calls.at(-1)?.[0]).toMatchObject({ filtered: false })
+    })
+    expect(view.getByText('Work log').query()).toBeNull()
   })
 
   it('stays lexical when the model is ready but semantic search is disabled', async () => {
@@ -416,7 +467,7 @@ describe('CommandPalette', () => {
     searchWithFilters.mockResolvedValue([])
     const toggleTheme = vi.fn()
     const { view } = await renderPalette('toggle theme', { 'theme.toggle': toggleTheme })
-    await expect.element(view.getByText('Toggle theme', { exact: true })).toBeInTheDocument()
+    await expect.element(view.getByText('Toggle Theme', { exact: true })).toBeInTheDocument()
 
     await userEvent.keyboard('{Enter}')
     await vi.waitFor(() => expect(toggleTheme).toHaveBeenCalled())
@@ -428,7 +479,7 @@ describe('CommandPalette', () => {
     searchWithFilters.mockResolvedValue([])
     files = { 'notes/theme.md': '# Theme ideas\n\ntheme body\n' }
     const { view } = await renderPalette('theme')
-    await expect.element(view.getByText('Toggle theme')).toBeInTheDocument()
+    await expect.element(view.getByText('Toggle Theme')).toBeInTheDocument()
 
     pending.resolve([
       {
@@ -449,7 +500,7 @@ describe('CommandPalette', () => {
     suggestWikiTargets.mockResolvedValue([])
     searchWithFilters.mockResolvedValue([])
     const { view } = await renderPalette('> toggle theme')
-    await expect.element(view.getByText('Toggle theme')).toBeInTheDocument()
+    await expect.element(view.getByText('Toggle Theme')).toBeInTheDocument()
     expect(view.getByTestId('palette-preview').query()).toBeNull()
     expect(view.getByText('No note selected').query()).toBeNull()
   })

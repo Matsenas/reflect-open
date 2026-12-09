@@ -36,7 +36,7 @@ const CLI_BINARY: &str = if cfg!(windows) {
     "reflect"
 };
 
-/// Everything derived from the open graph that the three commands share.
+/// Everything derived from the open graph.
 struct SkillContext {
     skill_name: String,
     dir: PathBuf,
@@ -77,7 +77,7 @@ fn render_skill(skill_name: &str, graph_name: &str, graph_root: &str, cli_path: 
 }
 
 fn content_hash(content: &str) -> String {
-    reflect_graph_io::hash::sha256_hex(content.as_bytes())
+    reflect_utils::sha256_hex(content.as_bytes())
 }
 
 /// Insert the managed marker after the YAML frontmatter (agent runtimes parse

@@ -14,6 +14,7 @@ import appIcon from '@/assets/app-icon.png'
 import { Button } from '@/components/ui/button.tsx'
 import { Spinner } from '@/components/ui/spinner.tsx'
 import { mutationKeys, mutationScopeIds, queryKeys } from '@/lib/query-client.ts'
+import { useFrozen } from '@/lib/use-frozen.ts'
 import { useStore } from '@/lib/use-store.ts'
 import { cn } from '@/lib/utils.ts'
 import { ClassicMemberDrawer } from '@/mobile/classic-member-drawer.tsx'
@@ -39,7 +40,9 @@ interface PurchaseVariables {
   productId: string
 }
 
-/** V1 web page that hands a paying Reflect member their free-year offer code. */
+/**
+ * Reflect Classic web page that hands a paying Reflect member their free-year offer code.
+ */
 const CLAIM_FREE_YEAR_URL = 'https://reflect.app/claim-reflect-open'
 
 const FREE_DAYS = PAYWALL_HIDDEN_DAYS + PAYWALL_SKIPPABLE_DAYS
@@ -58,11 +61,9 @@ interface PaywallDrawerProps {
  * sheet and Escape do nothing, and a swipe scrolls the sheet back open.
  */
 export function PaywallDrawer({ gate, onDismiss }: PaywallDrawerProps): ReactElement {
+  const openMode: PaywallMode = gate === 'hidden' ? 'required' : gate
   // The last open mode, so the exit animation keeps its content.
-  const [mode, setMode] = useState<PaywallMode>(gate === 'skippable' ? 'skippable' : 'required')
-  if (gate !== 'hidden' && gate !== mode) {
-    setMode(gate)
-  }
+  const mode = useFrozen(gate === 'hidden', openMode)
   return (
     <Drawer
       open={gate !== 'hidden'}
@@ -153,7 +154,7 @@ function PaywallContent({
       {mode === 'skippable' ? <SkippableHeader onLater={onLater} /> : <RequiredHeader />}
 
       {products.status === 'pending' ? (
-        <div className="flex justify-center py-8">
+        <div className="reflect-loading flex justify-center py-8">
           <Spinner className="size-5" />
         </div>
       ) : null}
@@ -194,7 +195,7 @@ function PaywallContent({
               onClick={subscribe}
             >
               {purchasingPlan !== null ? <Spinner className="size-4" /> : null}
-              Subscribe
+              <span>Subscribe</span>
             </Button>
             <p className="text-center text-xs leading-5 text-text-muted">
               Renews automatically until canceled. Cancel anytime in the App Store.
@@ -348,6 +349,10 @@ const REASSURANCES = [
   {
     title: 'Private by default.',
     detail: 'Notes stay on your devices. Sync with iCloud or your own Git server.',
+  },
+  {
+    title: 'Works with your ChatGPT plan for AI features.',
+    detail: 'ChatGPT usage counts toward your ChatGPT plan, separate from Reflect Pro.',
   },
 ]
 

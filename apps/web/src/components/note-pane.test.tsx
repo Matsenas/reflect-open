@@ -1,5 +1,5 @@
 import { page, userEvent } from 'vitest/browser'
-import { startTransition, useState, type ReactElement } from 'react'
+import { Activity, startTransition, useState, type ReactElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { upsertFrontmatter } from '@reflect/core'
 import type { ResolvedArchivedPost } from '@reflect/core/x-archive'
@@ -51,23 +51,21 @@ function archivedPost(id: string, text: string): ResolvedArchivedPost {
 const editor = () => page.locate('.ProseMirror')
 
 interface RenderPaneOptions {
-  /** Note files on disk. */
   files: Record<string, string>
-  /** The note the pane opens. */
   path: string
-  /** Files that also have an index row. Default: every file. */
+  /**
+   * Files that also have an index row. Default: every file.
+   */
   indexed?: readonly string[] | undefined
-  lazy?: boolean | undefined
   autoFocus?: boolean | undefined
-  /** Spies go here: the providers read services during the first render. */
+  /**
+   * Spies go here: the providers read services during the first render.
+   */
   prepare?: ((core: TestCoreServices) => void) | undefined
 }
 
-/**
- * Render one `NotePane` with the real editor over test services.
- */
 async function renderPane(options: RenderPaneOptions) {
-  const { files, path, indexed = Object.keys(files), lazy, autoFocus, prepare } = options
+  const { files, path, indexed = Object.keys(files), autoFocus, prepare } = options
   const clock = createTestClockService()
   const noteFile = createTestNoteFileService({ files })
   const database = createTestDatabaseService()
@@ -83,10 +81,17 @@ async function renderPane(options: RenderPaneOptions) {
   })
   prepare?.(core)
   let setPath: (path: string) => void = noop
+  let setPaneHidden: (hidden: boolean) => void = noop
   function Pane(): ReactElement {
     const [panePath, setPanePath] = useState(path)
+    const [hidden, setHidden] = useState(false)
     setPath = setPanePath
-    return <NotePane path={panePath} lazy={lazy} autoFocus={autoFocus} />
+    setPaneHidden = setHidden
+    return (
+      <Activity mode={hidden ? 'hidden' : 'visible'}>
+        <NotePane path={panePath} autoFocus={autoFocus} />
+      </Activity>
+    )
   }
   await renderInApp(
     <PaletteProvider>
@@ -99,15 +104,15 @@ async function renderPane(options: RenderPaneOptions) {
       settings: { editorMarkdownSyntax: 'hide' },
     },
   )
-  /**
-   * Point the pane at another note in a transition, as router navigation does,
-   * and wait for its body.
-   */
+  // Switches in a transition, as router navigation does.
   const switchTo = async (nextPath: string, title: string): Promise<void> => {
     startTransition(() => setPath(nextPath))
     await expect.element(page.getByText(`${title} body`)).toBeVisible()
   }
-  return { core, noteFile, clock, switchTo }
+  const hide = async (hidden: boolean): Promise<void> => {
+    await act(() => setPaneHidden(hidden))
+  }
+  return { core, noteFile, clock, switchTo, hide }
 }
 
 describe('NotePane', () => {
@@ -140,6 +145,27 @@ describe('NotePane', () => {
       expect(gamma).toContain('typed ')
       expect(gamma).toContain('Gamma body')
       expect(gamma).not.toContain('Beta body')
+      expect(noteFile.files().get('notes/beta.md')).toBe(note('Beta'))
+    })
+
+    it('shows what was typed when the pane returns to a note', async () => {
+      const { noteFile, clock, switchTo } = await renderPane({
+        files: { 'notes/alpha.md': note('Alpha'), 'notes/beta.md': note('Beta') },
+        path: 'notes/alpha.md',
+      })
+      await expect.element(page.getByText('Alpha body')).toBeVisible()
+      await act(noop)
+      const alphaEditor = noteEditorHandleFor('notes/alpha.md')
+      alphaEditor?.setSelection('end')
+      alphaEditor?.insertMarkdown('typed ')
+
+      // The switch lands before the save debounce: the edit is still unsaved.
+      await switchTo('notes/beta.md', 'Beta')
+      await switchTo('notes/alpha.md', 'Alpha')
+
+      expect(editor().element().textContent).toContain('typed')
+      await clock.advance(2000)
+      expect(noteFile.files().get('notes/alpha.md')).toContain('typed ')
       expect(noteFile.files().get('notes/beta.md')).toBe(note('Beta'))
     })
 
@@ -184,19 +210,92 @@ describe('NotePane', () => {
     })
   })
 
+  describe('hidden pane', () => {
+    it('keeps the undo history while it is hidden', async () => {
+      const { hide } = await renderPane({
+        files: { 'notes/alpha.md': note('Alpha') },
+        path: 'notes/alpha.md',
+      })
+      await expect.element(page.getByText('Alpha body')).toBeVisible()
+      await act(noop)
+      await editor().click()
+      await userEvent.keyboard('typed')
+      expect(editor().element().textContent).toContain('typed')
+
+      await hide(true)
+      await hide(false)
+
+      await editor().click()
+      await userEvent.keyboard('{ControlOrMeta>}z{/ControlOrMeta}')
+      expect(editor().element().textContent).toBe('AlphaAlpha body')
+    })
+
+    it('shows an edit that the session took while the pane was hidden', async () => {
+      const { core, noteFile, hide } = await renderPane({
+        files: { 'notes/alpha.md': '# Alpha\n\n- [ ] task\n' },
+        path: 'notes/alpha.md',
+      })
+      await expect.element(editor().getByRole('checkbox')).not.toBeChecked()
+      const session = core.noteSessions.sessionFor('notes/alpha.md')
+
+      await hide(true)
+      await act(() => session.commitSourceEdit((source) => source.replace('[ ]', '[x]')))
+      await hide(false)
+
+      await expect.element(editor().getByRole('checkbox')).toBeChecked()
+      await editor().click()
+      await userEvent.keyboard('typed')
+      await act(() => core.noteSessions.flushAll())
+      const written = noteFile.files().get('notes/alpha.md')
+      expect(written).toContain('[x] ')
+      expect(written).toContain('typed')
+    })
+  })
+
+  describe('initial caret', () => {
+    it('starts at the end of the title, so Enter starts the body below it', async () => {
+      const path = 'notes/hello.md'
+      const { core, noteFile } = await renderPane({
+        files: { [path]: '# Hello\n\nWorld\n' },
+        path,
+        autoFocus: true,
+      })
+      await expect.element(editor()).toHaveFocus()
+
+      await userEvent.keyboard('{Enter}Body')
+      await act(() => core.noteSessions.flushAll())
+
+      expect(noteFile.files().get(path)).toBe('# Hello\n\n- Body\n\nWorld\n')
+    })
+
+    it('starts at the document start in a daily note with a leading heading', async () => {
+      const path = 'daily/2026-01-05.md'
+      const { core, noteFile } = await renderPane({
+        files: { [path]: '# Plan\n' },
+        path,
+        autoFocus: true,
+      })
+      await expect.element(editor()).toHaveFocus()
+
+      await userEvent.keyboard('My ')
+      await act(() => core.noteSessions.flushAll())
+
+      expect(noteFile.files().get(path)).toBe('# My Plan\n')
+    })
+  })
+
   describe('lazy creation', () => {
     it('opens a missing new note seeded with an empty focused title, writing nothing', async () => {
       const { core, noteFile } = await renderPane({
         files: {},
         path: NEW_NOTE_PATH,
-        lazy: true,
         autoFocus: true,
       })
 
       // The caret lands in the seed's empty H1, ghosted "Untitled".
       await expect.element(editor().locate('h1')).toHaveTextContent('')
       await expect.element(editor()).toHaveFocus()
-      await act(() => core.openDocuments.flushAll())
+      await act(() => core.noteSessions.flushAll())
       expect(noteFile.writes()).toEqual([])
     })
 
@@ -204,13 +303,12 @@ describe('NotePane', () => {
       const { core, noteFile } = await renderPane({
         files: {},
         path: NEW_NOTE_PATH,
-        lazy: true,
         autoFocus: true,
       })
       await expect.element(editor()).toHaveFocus()
 
       await userEvent.keyboard('Manifesto')
-      await act(() => core.openDocuments.flushAll())
+      await act(() => core.noteSessions.flushAll())
 
       // The file is born with the seed's `id:` frontmatter plus what the user typed.
       expect(noteFile.files().get(NEW_NOTE_PATH)).toMatch(
@@ -222,7 +320,6 @@ describe('NotePane', () => {
       const { core, noteFile } = await renderPane({
         files: {},
         path: 'Projects/missing.md',
-        lazy: true,
       })
 
       await expect
@@ -231,7 +328,7 @@ describe('NotePane', () => {
         )
         .toBeVisible()
       await expect.element(editor()).not.toBeInTheDocument()
-      await act(() => core.openDocuments.flushAll())
+      await act(() => core.noteSessions.flushAll())
       expect(noteFile.writes()).toEqual([])
     })
   })
@@ -247,7 +344,7 @@ describe('NotePane', () => {
 
     await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}')
     await userEvent.keyboard('# New Title')
-    await act(() => core.openDocuments.flushAll())
+    await act(() => core.noteSessions.flushAll())
 
     expect(noteFile.files().get(path)).toBe(
       upsertFrontmatter('# New Title\n', { aliases: ['Old Title'] }),

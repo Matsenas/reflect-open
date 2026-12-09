@@ -1,7 +1,7 @@
 // Must stay the first import: see `boot.ts`.
 import { appServices, coreServices } from '@/boot.ts'
 
-import { installNativeMenu } from '@reflect/app'
+import { installAppMenu } from '@reflect/app'
 
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -20,10 +20,10 @@ import '@/styles/index.css'
 // iCloud-container resolve) now, ahead of React's first render.
 warmPlatformRoot()
 // Menu commands that another window sends here run in this window.
-appServices.nativeMenu.connect()
+appServices.appMenu.connect()
 registerAppKeymaps(appServices.keymap)
-installNativeMenu(appServices.nativeMenu).catch((cause: unknown) => {
-  coreServices.logger.error('failed to install the native menu', cause)
+installAppMenu(appServices.appMenu).catch((cause: unknown) => {
+  coreServices.logger.error('failed to install the application menu', cause)
 })
 
 startPerfHud()
@@ -35,9 +35,9 @@ if (!rootElement) {
 
 const reactRootOptions = appServices.exceptionTelemetry.reactRootOptions()
 
-// Platform-neutral providers only — everything desktop- or mobile-specific
+// Platform-neutral providers only. Everything desktop- or mobile-specific
 // (update checks, drag region, graph bootstrap mode) lives inside the
-// platform root (Plan 19).
+// platform root.
 createRoot(rootElement, reactRootOptions).render(
   <StrictMode>
     <CoreServicesProvider services={coreServices}>

@@ -1,38 +1,62 @@
 import { useState, type ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTestSystemPreferencesService } from '@reflect/app/testing'
+import { mouse } from 'vitest-browser-commands/playwright'
+import { createTestAppServices } from '@reflect/app/testing'
+import { WritableStore } from '@reflect/core'
+import {
+  createTestCoreServices,
+  createTestDatabaseService,
+  type TestCoreServices,
+} from '@reflect/core/testing'
 import { act } from '@/test-utils/act.ts'
-import { pointer } from '@/test-utils/swipe.ts'
-import { MOBILE_PLATFORM, renderInApp } from '@/test-utils/render-in-app.tsx'
+import { renderInApp } from '@/test-utils/render-in-app.tsx'
 import { scrollElement, touch } from '@/test-utils/scroll.ts'
 import { SwipeRow } from './swipe-row.tsx'
 
-const ACTION_WIDTH = 136
+const ROW_KEY = 'row'
 
-const onBeginInteraction = vi.fn()
-const onAction = vi.fn()
+let core: TestCoreServices
+const onArchive = vi.fn()
+const onDelete = vi.fn()
 
-function Harness({ initiallyRevealed = false }: { initiallyRevealed?: boolean }): ReactElement {
-  const [revealed, setRevealed] = useState(initiallyRevealed)
+function Harness({
+  initiallyRevealed = false,
+  fullSwipe = false,
+}: {
+  initiallyRevealed?: boolean
+  fullSwipe?: boolean
+}): ReactElement {
+  const [openRowKeyStore] = useState(
+    () => new WritableStore<string | null>(initiallyRevealed ? ROW_KEY : null),
+  )
   return (
-    <div style={{ width: 360 }}>
-      <button type="button" onClick={() => setRevealed((value) => !value)}>
+    <div style={{ width: 360, height: 48 }}>
+      <button
+        type="button"
+        onClick={() => openRowKeyStore.set(openRowKeyStore.get() === null ? ROW_KEY : null)}
+      >
         Toggle
       </button>
       <SwipeRow
-        actionWidth={ACTION_WIDTH}
-        revealed={revealed}
-        onReveal={() => setRevealed(true)}
-        onClose={() => setRevealed(false)}
-        onBeginInteraction={onBeginInteraction}
-        className="h-12"
-        surfaceClassName="bg-background"
-        overscrollColor="red"
-        actions={
-          <button type="button" style={{ width: ACTION_WIDTH }} onClick={onAction}>
-            Delete
-          </button>
-        }
+        openRowKeyStore={openRowKeyStore}
+        rowKey={ROW_KEY}
+        fullSwipe={fullSwipe}
+        actions={[
+          {
+            icon: null,
+            label: 'Archive',
+            ariaLabel: 'Archive',
+            destructive: false,
+            onSelect: onArchive,
+          },
+          {
+            icon: null,
+            label: 'Delete',
+            ariaLabel: 'Delete',
+            destructive: true,
+            onSelect: onDelete,
+          },
+        ]}
       >
         <span>Row</span>
       </SwipeRow>
@@ -41,11 +65,9 @@ function Harness({ initiallyRevealed = false }: { initiallyRevealed?: boolean })
 }
 
 function mount(ui: ReactElement): ReturnType<typeof renderInApp> {
-  return renderInApp(ui, {
-    platform: MOBILE_PLATFORM,
-    appServices: { systemPreferences: createTestSystemPreferencesService({ reducedMotion: true }) },
-    route: null,
-  })
+  const appServices = createTestAppServices(core)
+  appServices.systemPreferences.reducedMotion.set(true)
+  return renderInApp(ui, { core, appServices, route: null })
 }
 
 function getScroller(element: Element): HTMLElement {
@@ -54,6 +76,13 @@ function getScroller(element: Element): HTMLElement {
     throw new Error('no swipe row')
   }
   return scroller
+}
+
+/**
+ * The scroll position of an open row: the width of its actions.
+ */
+function getOpenLeft(scroller: HTMLElement): number {
+  return scroller.querySelector<HTMLElement>('[data-slot="swipe-row-actions"]')!.offsetWidth
 }
 
 /**
@@ -67,9 +96,21 @@ async function toggle(view: Awaited<ReturnType<typeof mount>>): Promise<void> {
   })
 }
 
+/**
+ * Presses the mouse near the trailing edge of the row and drags it left to
+ * `x`, leaving the button down.
+ */
+async function dragTo(scroller: HTMLElement, x: number): Promise<void> {
+  const box = scroller.getBoundingClientRect()
+  await mouse.move(box.left + 340, box.top + 10)
+  await mouse.down()
+  await mouse.move(box.left + x, box.top + 10, { steps: 10 })
+}
+
 beforeEach(() => {
-  onBeginInteraction.mockClear()
-  onAction.mockClear()
+  core = createTestCoreServices({ database: createTestDatabaseService() })
+  onArchive.mockClear()
+  onDelete.mockClear()
 })
 
 describe('SwipeRow', () => {
@@ -78,113 +119,107 @@ describe('SwipeRow', () => {
     const scroller = getScroller(view.getByText('Row').element())
     expect(view.getByRole('button', { name: 'Delete' }).query()).toBeNull()
 
-    await scrollElement({ element: scroller, left: ACTION_WIDTH, touch: true })
-    await view.getByRole('button', { name: 'Delete' }).click()
-    expect(onAction).toHaveBeenCalledOnce()
+    await scrollElement({ element: scroller, left: getOpenLeft(scroller), touch: true })
+    await expect.element(view.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
 
     await scrollElement({ element: scroller, left: 0, touch: true })
     await vi.waitFor(() => expect(view.getByRole('button', { name: 'Delete' }).query()).toBeNull())
   })
 
-  it('keeps the actions hidden until the finger lifts and the scroll settles', async () => {
-    const view = await mount(<Harness />)
+  it('closes the row and runs the action on a tap of the action', async () => {
+    const view = await mount(<Harness initiallyRevealed />)
     const scroller = getScroller(view.getByText('Row').element())
 
-    await touch(scroller, 'start')
-    await act(async () => {
-      const scrolled = new Promise((resolve) => {
-        return scroller.addEventListener('scroll', resolve, { once: true })
-      })
-      scroller.scrollTo({ left: ACTION_WIDTH, behavior: 'instant' })
-      await scrolled
-    })
-    expect(scroller.scrollLeft).toBe(ACTION_WIDTH)
-    expect(view.getByRole('button', { name: 'Delete' }).query()).toBeNull()
-
-    await touch(scroller, 'end')
-    await act(() => {
-      scroller.dispatchEvent(new Event('scrollend'))
-    })
-    await expect.element(view.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
+    await view.getByRole('button', { name: 'Archive' }).click()
+    expect(onArchive).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(view.getByRole('button', { name: 'Archive' }).query()).toBeNull())
+    await vi.waitFor(() => expect(scroller.scrollLeft).toBe(0))
   })
 
-  it('scrolls itself when `revealed` changes from outside', async () => {
+  it('scrolls itself when the open row changes from outside', async () => {
     const view = await mount(<Harness />)
     const scroller = getScroller(view.getByText('Row').element())
 
     await toggle(view)
     await expect.element(view.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
-    await vi.waitFor(() => expect(scroller.scrollLeft).toBe(ACTION_WIDTH))
+    await vi.waitFor(() => expect(scroller.scrollLeft).toBe(getOpenLeft(scroller)))
 
     await toggle(view)
     await vi.waitFor(() => expect(view.getByRole('button', { name: 'Delete' }).query()).toBeNull())
     await vi.waitFor(() => expect(scroller.scrollLeft).toBe(0))
   })
 
-  it('mounts an open row at its open position', async () => {
-    const view = await mount(<Harness initiallyRevealed />)
-    const scroller = getScroller(view.getByText('Row').element())
-
-    expect(scroller.scrollLeft).toBe(ACTION_WIDTH)
-    await expect.element(view.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
-  })
-
   it('keeps its position while a finger is down, and applies the change once it lifts', async () => {
     const view = await mount(<Harness initiallyRevealed />)
     const scroller = getScroller(view.getByText('Row').element())
+    const openLeft = getOpenLeft(scroller)
 
     await touch(scroller, 'start')
     await toggle(view)
     await vi.waitFor(() => expect(view.getByRole('button', { name: 'Delete' }).query()).toBeNull())
-    expect(scroller.scrollLeft).toBe(ACTION_WIDTH)
+    expect(scroller.scrollLeft).toBe(openLeft)
 
     // The finger did not move the row, so no settle report follows.
     await touch(scroller, 'end')
     await vi.waitFor(() => expect(scroller.scrollLeft).toBe(0))
   })
 
-  it('snaps a scroll that stops past halfway to the open position', async () => {
-    const view = await mount(<Harness />)
+  it('runs the last action on the release of a drag past the threshold, and snaps closed', async () => {
+    const view = await mount(<Harness fullSwipe />)
+    const { haptics } = core.mobile
     const scroller = getScroller(view.getByText('Row').element())
 
-    scroller.scrollTo({ left: ACTION_WIDTH - 26, behavior: 'instant' })
+    await dragTo(scroller, 40)
+    await vi.waitFor(() => expect(scroller).toHaveAttribute('data-armed'))
+    expect(haptics.impacts()).toBe(1)
+    expect(onDelete).not.toHaveBeenCalled()
 
-    await vi.waitFor(() => expect(scroller.scrollLeft).toBe(ACTION_WIDTH))
+    await mouse.up()
+    expect(onDelete).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(scroller.scrollLeft).toBe(0))
+    await vi.waitFor(() => expect(scroller).not.toHaveAttribute('data-armed'))
+    // The row passes the threshold again on its way back without a haptic.
+    expect(haptics.impacts()).toBe(1)
+    expect(onArchive).not.toHaveBeenCalled()
   })
 
-  it('marks the row active from a pointer down until it settles closed', async () => {
-    const view = await mount(<Harness />)
+  it('disarms the full swipe when the drag moves back before the release', async () => {
+    const view = await mount(<Harness fullSwipe />)
+    const { haptics } = core.mobile
     const scroller = getScroller(view.getByText('Row').element())
-    expect(scroller).not.toHaveAttribute('data-active')
+    const box = scroller.getBoundingClientRect()
 
-    await pointer(view.getByText('Row').element(), 'pointerdown', 10, 10)
-    expect(scroller).toHaveAttribute('data-active')
+    await dragTo(scroller, 40)
+    await vi.waitFor(() => expect(scroller).toHaveAttribute('data-armed'))
+    await mouse.move(box.left + 200, box.top + 10, { steps: 10 })
+    await vi.waitFor(() => expect(scroller).not.toHaveAttribute('data-armed'))
+    expect(haptics.impacts()).toBe(2)
+    await mouse.up()
 
-    await scrollElement({ element: scroller, left: ACTION_WIDTH, touch: true })
-    await expect.element(view.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
-    expect(scroller).toHaveAttribute('data-active')
-
-    await scrollElement({ element: scroller, left: 0, touch: true })
-    await vi.waitFor(() => expect(scroller).not.toHaveAttribute('data-active'))
+    await vi.waitFor(() => expect(scroller.scrollLeft).toBe(getOpenLeft(scroller)))
+    expect(onDelete).not.toHaveBeenCalled()
   })
 
-  it('clears the active mark when a finger lifts from a closed row', async () => {
-    const view = await mount(<Harness />)
+  it('opens the row when the touch is cancelled past the threshold', async () => {
+    const view = await mount(<Harness fullSwipe />)
     const scroller = getScroller(view.getByText('Row').element())
 
-    await pointer(view.getByText('Row').element(), 'pointerdown', 10, 10)
-    await touch(scroller, 'start')
-    expect(scroller).toHaveAttribute('data-active')
-    await touch(scroller, 'end')
+    await dragTo(scroller, 40)
+    await vi.waitFor(() => expect(scroller).toHaveAttribute('data-armed'))
+    scroller.dispatchEvent(new TouchEvent('touchcancel', { bubbles: true }))
+    expect(scroller).not.toHaveAttribute('data-armed')
+    await mouse.up()
 
-    expect(scroller).not.toHaveAttribute('data-active')
+    await vi.waitFor(() => expect(scroller.scrollLeft).toBe(getOpenLeft(scroller)))
+    expect(onDelete).not.toHaveBeenCalled()
   })
 
-  it('reports the start of every interaction, a tap included', async () => {
-    const view = await mount(<Harness />)
+  it('does not arm without a press', async () => {
+    const view = await mount(<Harness fullSwipe />)
+    const scroller = getScroller(view.getByText('Row').element())
 
-    await pointer(view.getByText('Row').element(), 'pointerdown', 10, 10)
-
-    expect(onBeginInteraction).toHaveBeenCalledOnce()
+    await scrollElement({ element: scroller, left: scroller.scrollWidth - scroller.clientWidth })
+    expect(scroller).not.toHaveAttribute('data-armed')
+    expect(onDelete).not.toHaveBeenCalled()
   })
 })

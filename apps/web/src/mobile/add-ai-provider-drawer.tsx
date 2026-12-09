@@ -1,12 +1,11 @@
 import { useState, type ReactElement } from 'react'
 import {
-  AI_PROVIDERS,
+  API_KEY_AI_PROVIDERS,
   DEFAULT_OPENAI_COMPATIBLE_BASE_URL,
   aiProvider,
-  aiProviderIdSchema,
   aiProviderRequiresApiKey,
   isPlainHttpRemoteBaseUrl,
-  type AiProviderId,
+  type ApiKeyAiProviderId,
   type NewAiProvider,
   type OpenAiRegion,
 } from '@reflect/core'
@@ -30,20 +29,19 @@ import { AiProviderConsent } from '@/mobile/ai-provider-consent.tsx'
 interface AddAiProviderDrawerProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** Persists the new provider (keychain + settings); rejects on failure. */
+  /**
+   * Persists the new provider (keychain + settings); rejects on failure.
+   */
   onAdd: (draft: NewAiProvider) => Promise<void>
 }
 
 const FIELD_LABEL_CLASS = 'text-xs font-medium text-text-secondary'
 
 /**
- * The mobile "Add AI provider" bottom sheet — desktop's dialog as a Drawer
- * (the {@link ConnectGithubDrawer} form idiom: labeled fields, shadcn
- * Selects) over the same {@link useAddAiProviderSubmit} flow: verify key →
- * inline rejection / save-anyway downgrade → persist. Hosted providers use
- * the curated model list; OpenAI-compatible endpoints expose free-form
- * endpoint and model inputs. The sheet body mounts per open cycle, so a
- * dismissed half-typed key never leaks into the next open.
+ * The mobile "Add AI provider" bottom sheet, over {@link useAddAiProviderSubmit}.
+ * Hosted providers use the curated model list; OpenAI-compatible endpoints
+ * take free-form endpoint and model inputs. The body unmounts once the sheet
+ * has closed, so a dismissed half-typed key does not come back.
  */
 export function AddAiProviderDrawer({
   open,
@@ -53,13 +51,15 @@ export function AddAiProviderDrawer({
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent aria-label="Add AI provider">
-        {open ? <AddAiProviderSheet onAdd={onAdd} onClose={() => onOpenChange(false)} /> : null}
+        <AddAiProviderSheet onAdd={onAdd} onClose={() => onOpenChange(false)} />
       </DrawerContent>
     </Drawer>
   )
 }
 
-/** The sheet body — separate so each open starts a fresh draft. */
+/**
+ * The sheet body, separate so each open starts a fresh draft.
+ */
 function AddAiProviderSheet({
   onAdd,
   onClose,
@@ -67,8 +67,8 @@ function AddAiProviderSheet({
   onAdd: (draft: NewAiProvider) => Promise<void>
   onClose: () => void
 }): ReactElement {
-  const [providerId, setProviderId] = useState<AiProviderId>(AI_PROVIDERS[0].id)
-  const [model, setModel] = useState(AI_PROVIDERS[0].models[0].id)
+  const [providerId, setProviderId] = useState<ApiKeyAiProviderId>(API_KEY_AI_PROVIDERS[0].id)
+  const [model, setModel] = useState(API_KEY_AI_PROVIDERS[0].models[0].id)
   const [baseUrl, setBaseUrl] = useState('')
   const [openAiRegion, setOpenAiRegion] = useState<OpenAiRegion | undefined>(undefined)
   const [apiKey, setApiKey] = useState('')
@@ -110,12 +110,15 @@ function AddAiProviderSheet({
           <span className={FIELD_LABEL_CLASS}>Provider</span>
           <Select
             value={provider.id}
-            items={AI_PROVIDERS.map((candidate) => ({
+            items={API_KEY_AI_PROVIDERS.map((candidate) => ({
               value: candidate.id,
               label: candidate.label,
             }))}
             onValueChange={(value) => {
-              const next = aiProvider(aiProviderIdSchema.parse(value))
+              const next = API_KEY_AI_PROVIDERS.find((candidate) => candidate.id === value)
+              if (next === undefined) {
+                return
+              }
               setProviderId(next.id)
               setModel(next.models[0].id)
               setBaseUrl(next.id === 'openai-compatible' ? DEFAULT_OPENAI_COMPATIBLE_BASE_URL : '')
@@ -129,7 +132,7 @@ function AddAiProviderSheet({
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                {AI_PROVIDERS.map((candidate) => (
+                {API_KEY_AI_PROVIDERS.map((candidate) => (
                   <SelectItem key={candidate.id} value={candidate.id}>
                     {candidate.label}
                   </SelectItem>

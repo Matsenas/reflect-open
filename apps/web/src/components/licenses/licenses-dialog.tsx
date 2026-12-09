@@ -2,7 +2,6 @@ import type { ReactElement } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog.tsx'
 import { LicenseList } from './license-list.tsx'
 
-/** The desktop Open Source Licenses dialog. */
 export function LicensesDialog({
   open,
   onOpenChange,
@@ -20,7 +19,7 @@ export function LicensesDialog({
               Reflect Open is built on these open source components.
             </DialogDescription>
           </div>
-          <LicenseList className="flex-1 px-6 pt-1 pb-6" />
+          <LicenseList className="flex-1 px-6" />
         </div>
       </DialogContent>
     </Dialog>

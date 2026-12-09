@@ -15,11 +15,12 @@ import {
 } from '@/components/ui/dialog.tsx'
 import { InlineAlert } from '@/components/inline-alert.tsx'
 import { useAsyncAction } from '@/hooks/use-async-action.ts'
+import { useICloudStall } from '@/hooks/use-icloud-stall.ts'
 import { queryKeys } from '@/lib/query-client.ts'
 import { useSelector } from '@/lib/use-store.ts'
 import { useGraphActions, useGraphInfo } from '@/providers/graph-provider.tsx'
 import { useGitSyncActions, useGitSyncStore } from '@/providers/sync-provider.tsx'
-import { useCoreServices } from '@/services/services-provider.tsx'
+import { useAppServices, useCoreServices } from '@/services/services-provider.tsx'
 
 const PENDING_NOTES_REFETCH_MS = 5_000
 
@@ -34,15 +35,14 @@ function pendingNotesLine(count: number): string {
 }
 
 /**
- * Settings → Sync → iCloud Drive (Plan 21 Phase 1, the desktop leg): see
- * whether the graph syncs through iCloud Drive, and move a local graph into the
- * container. The move copies (count+byte verified), then disconnects the old
- * folder's Git backup remote before reopening the graph at its iCloud home.
- * Ordered copy-first so a failed copy leaves everything — including the backup
- * — exactly as it was; the original folder stays on disk untouched as the
- * recovery copy either way.
+ * Settings → Sync → iCloud Drive: shows whether the graph syncs through iCloud
+ * Drive, and moves a local graph into the container. The move copies (count and
+ * byte verified), then disconnects the old folder's Git backup remote before
+ * reopening the graph at its iCloud home. Copy-first order means a failed copy
+ * leaves everything, the backup included, as it was; the original folder stays
+ * on disk untouched as the recovery copy either way.
  *
- * macOS only — Windows/Linux have no iCloud Drive, and mobile chooses its
+ * macOS only: Windows and Linux have no iCloud Drive, and mobile chooses its
  * storage in onboarding.
  */
 export function IcloudSettingsField(): ReactElement | null {
@@ -50,7 +50,9 @@ export function IcloudSettingsField(): ReactElement | null {
   const { openRecent } = useGraphActions()
   const gitSyncConnected = useSelector(useGitSyncStore(), selectGitSyncConnected)
   const { disconnectGraph } = useGitSyncActions()
-  const { icloudMigration: migration, icloudNative, platform } = useCoreServices()
+  const { icloudMigration: migration, icloudNative, platform, logger } = useCoreServices()
+  const { opener } = useAppServices()
+  const stall = useICloudStall()
   const [confirmOpen, setConfirmOpen] = useState(false)
   const move = useAsyncAction()
   // The move's own failure text: a return value, set mid-action by `onCopied`.
@@ -74,7 +76,7 @@ export function IcloudSettingsField(): ReactElement | null {
     },
   })
 
-  // The navigator hides the entry off macOS through the same gate — the two
+  // The navigator hides the entry off macOS through the same gate; the two
   // must agree (see use-visible-settings-sections).
   if (!platform.isMacosDesktop || graph === null) {
     return null
@@ -111,6 +113,31 @@ export function IcloudSettingsField(): ReactElement | null {
         {hosted && pendingNotes.data !== undefined && pendingNotes.data > 0 ? (
           <p className="mt-3 text-xs text-text-muted">{pendingNotesLine(pendingNotes.data)}</p>
         ) : null}
+        {stall !== null ? (
+          <InlineAlert className="mt-3">
+            <p className="font-medium">Keep notes on this Mac</p>
+            <p className="mt-1">
+              Some notes have been waiting to download from iCloud. To keep every note on this Mac,
+              Control-click the graph folder in Finder and choose Keep Downloaded.
+            </p>
+            <div className="mt-2 flex justify-end gap-2">
+              <Button size="xs" variant="outline" onClick={() => stall.confirm()}>
+                I’ve Set This Up
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  void opener.revealInFileManager(graph.root).catch((cause: unknown) => {
+                    logger.error('open graph folder failed:', cause)
+                  })
+                }}
+              >
+                Reveal Graph in Finder
+              </Button>
+            </div>
+          </InlineAlert>
+        ) : null}
         {hosted ? null : (
           <div className="mt-2">
             <Dialog
@@ -128,11 +155,7 @@ export function IcloudSettingsField(): ReactElement | null {
                 <DialogHeader>
                   <DialogTitle>Move this graph to iCloud Drive?</DialogTitle>
                   <DialogDescription>
-                    Your notes are copied into iCloud Drive and the graph reopens there. The current
-                    folder stays on disk, untouched, as a recovery copy.
-                    {gitSyncConnected
-                      ? ' GitHub sync is disconnected from the recovery copy; you can reconnect GitHub sync after the iCloud graph opens.'
-                      : ''}
+                    {`Your notes are copied into iCloud Drive and the graph reopens there. The current folder stays on disk, untouched, as a recovery copy.${gitSyncConnected ? ' GitHub sync is disconnected from the recovery copy; you can reconnect GitHub sync after the iCloud graph opens.' : ''}`}
                   </DialogDescription>
                 </DialogHeader>
                 {/* A failure before the copy lands keeps the dialog open; show it here too. */}

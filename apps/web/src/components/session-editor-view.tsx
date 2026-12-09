@@ -1,6 +1,7 @@
-import { useCallback, useMemo, useRef, type ReactElement } from 'react'
+import type { NoteSessionActions } from '@/editor/use-note-session.ts'
+import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { ExitBoundaryHandler, SearchStatus } from '@meowdown/core'
-import type { NoteSession } from '@reflect/core'
+import type { SelectionHint } from '@meowdown/react'
 import { NoteSaveAlerts } from '@/components/note-save-alerts.tsx'
 import { SuggestedContactCard } from '@/components/suggested-contact-card.tsx'
 import { EditorAiKeymap } from '@/editor/ai-menu/editor-ai-keymap.tsx'
@@ -12,9 +13,11 @@ import {
 } from '@/editor/editor-handle-registry.ts'
 import { markModeFromSyntax } from '@/editor/mark-mode.ts'
 import { NoteEditor, type NoteEditorHandle } from '@/editor/note-editor.tsx'
+import { selectTitleEnd } from '@/editor/title-end-selection.ts'
 import { useAssetPersistence } from '@/editor/use-asset-persistence.ts'
 import { useEditorAutocomplete } from '@/editor/use-editor-autocomplete.ts'
 import { useTagNavigation } from '@/editor/use-tag-navigation.ts'
+import { useScreenSelection } from '@/routing/router.tsx'
 import { useTemplateSlashItems } from '@/editor/use-template-slash-items.ts'
 import { useMarkdownLinkClick } from '@/editor/use-markdown-link-click.ts'
 import { useWikiLinkNavigation } from '@/editor/use-wiki-link-navigation.ts'
@@ -36,24 +39,24 @@ import { useCoreServices } from '@/services/services-provider.tsx'
 interface SessionEditorViewProps {
   /**
    * The session's path. Every path-addressed feature of the editor (assets,
-   * links, AI, the handle registry, Find) uses this one; during a note switch
-   * it briefly differs from the route's path.
+   * links, AI, the handle registry, Find) uses this one.
    */
   path: string
-  session: NoteSession
-  /** The body the editor opens on. */
-  initialContent: string
-  /** The note's `private: true` flag, as its session holds it. */
+  session: NoteSessionActions
+  /**
+   * The note's `private: true` flag, as its session holds it.
+   */
   isPrivate: boolean
-  /** The session's save error, if its last write failed. */
   saveError: string | null
   dailyNote: boolean
   autoFocus: boolean
   autoFocusSelection: 'start' | 'end'
   onAutoFocused: (() => void) | undefined
-  /** Classes for the chrome around the editor (alerts, cards). */
+  restoreSelection: boolean
+  /**
+   * Classes for the chrome around the editor (alerts, cards).
+   */
   gutterClassName: string | undefined
-  /** Classes for the contenteditable root. */
   editorClassName: string | undefined
   dailyDate: string | undefined
   registerHandle: ((date: string, handle: NoteEditorHandle | null) => void) | undefined
@@ -62,19 +65,19 @@ interface SessionEditorViewProps {
 
 /**
  * The editor of one note session. Mounted once per session (the pane keys it
- * on the session's epoch), so everything here belongs to that session alone:
+ * on the session's id), so everything here belongs to that session alone:
  * a rename re-renders it under the new path, a note switch replaces it.
  */
 export function SessionEditorView({
   path,
   session,
-  initialContent,
   isPrivate,
   saveError,
   dailyNote,
   autoFocus,
   autoFocusSelection,
   onAutoFocused,
+  restoreSelection,
   gutterClassName,
   editorClassName,
   dailyDate,
@@ -82,6 +85,9 @@ export function SessionEditorView({
   onExitBoundary,
 }: SessionEditorViewProps): ReactElement {
   const graph = useGraphInfo()
+  const [initialContent] = useState(() => session.editorSeed() ?? '')
+  const [seedRevision] = useState(() => session.editorRevision())
+  const editorRevisionRef = useRef(seedRevision)
   const dateFormat = useDateFormat()
   const timeFormat = useTimeFormat()
   const editorMarkdownSyntax = useEditorMarkdownSyntax()
@@ -124,24 +130,33 @@ export function SessionEditorView({
   )
 
   const editorRef = useRef<NoteEditorHandle | null>(null)
-  // The `/` menu's template rows insert into this editor, read at select time
-  // (a late resolve after the unmount must insert nowhere rather than
-  // somewhere stale).
+  // Template rows read the editor at select time, so a late resolve after the
+  // unmount inserts nowhere rather than somewhere stale.
   const onSlashMenuSearch = useTemplateSlashItems(useCallback(() => editorRef.current, []))
   const aiMenu = useEditorAiMenu({ path, isPrivate, editorRef })
 
+  const { saveSelection, loadSelection } = useScreenSelection()
+  // The caret starts where it was left, or else after the title.
+  const initialSelection: SelectionHint = (doc) => {
+    const saved = restoreSelection ? loadSelection() : null
+    if (saved) {
+      return saved
+    }
+    return !dailyNote && autoFocus ? selectTitleEnd(doc) : 'start'
+  }
+
   const handleRef = useCallback(
     (handle: NoteEditorHandle) => {
-      session.attachEditor(handle)
+      const detachEditor = session.attachEditor(handle, editorRevisionRef.current)
       editorRef.current = handle
       registerNoteEditorHandle(path, handle)
       if (dailyDate !== undefined) {
         registerHandle?.(dailyDate, handle)
       }
       if (autoFocus) {
-        // By default the caret lands at the document start — for a seeded
-        // new note that is the empty H1, so typing names the note. An `end`
-        // selection moves it (and the scroll) to the note's content end.
+        // By default the caret keeps the editor's initial selection (for a
+        // seeded new note, the empty H1, so typing names the note). An `end`
+        // selection moves it and the scroll to the content end.
         handle.focus()
         if (autoFocusSelection === 'end') {
           handle.setSelection('end')
@@ -151,7 +166,14 @@ export function SessionEditorView({
       return () => {
         // Runs while the handle is still live, so the session can still read
         // the editor's last input.
-        session.attachEditor(null)
+        if (restoreSelection) {
+          const selection = handle.getSelection()
+          if (selection) {
+            saveSelection(selection)
+          }
+        }
+        detachEditor()
+        editorRevisionRef.current = session.editorRevision()
         editorRef.current = null
         unregisterNoteEditorHandle(path, handle)
         if (dailyDate !== undefined) {
@@ -159,9 +181,24 @@ export function SessionEditorView({
         }
       }
     },
-    [session, path, dailyDate, registerHandle, autoFocus, autoFocusSelection, onAutoFocused],
+    [
+      session,
+      path,
+      dailyDate,
+      registerHandle,
+      autoFocus,
+      autoFocusSelection,
+      onAutoFocused,
+      restoreSelection,
+      saveSelection,
+    ],
   )
-  const onChange = useCallback((markdown: string) => session.editorChanged(markdown), [session])
+  const onDocChange = useCallback(() => {
+    const handle = editorRef.current
+    if (handle !== null) {
+      session.editorChanged(handle)
+    }
+  }, [session])
 
   const handleExitBoundary: ExitBoundaryHandler | undefined = useMemo(() => {
     if (!dailyDate || !onExitBoundary) {
@@ -172,27 +209,26 @@ export function SessionEditorView({
     }
   }, [dailyDate, onExitBoundary])
 
-  // A note that opens with an empty body starts on an empty bullet when the
-  // setting is on (old Reflect's every-note default). The seed only changes what
-  // the editor shows; persistence is untouched, so a not-yet-created daily
-  // placeholder stays uncreated until the user types — see `default-bullet.ts`.
+  // The seed only changes what the editor shows; persistence is untouched, so a
+  // not-yet-created daily placeholder stays uncreated until the user types. See
+  // `default-bullet.ts`.
   const editorSeed = editorBodyWithDefaultBullet(initialContent, editorDefaultBullet)
 
   return (
     <>
-      <div className={gutterClassName}>
+      {/* App feedback, not note content: kept off paper. */}
+      <div className={cn(gutterClassName, 'print:hidden')}>
         <NoteSaveAlerts saveError={saveError} assetSaveError={assetSaveError} />
 
-        {/* Daily notes are date-titled, so a contact can never match one —
-            the hook gates on it, and skipping the mount keeps the stream lean.
-            Keyed by path: a rename must not carry one card's busy/error state
-            into the next note's card. */}
+        {/* Daily notes are date-titled, so a contact never matches one; skipping
+            the mount keeps the stream lean. Keyed by path so a rename does not
+            carry one card's busy/error state into the next note's card. */}
         {!dailyNote ? <SuggestedContactCard key={path} path={path} /> : null}
       </div>
 
       <NoteEditor
         initialContent={editorSeed}
-        onChange={onChange}
+        onDocChange={onDocChange}
         markMode={markModeFromSyntax(editorMarkdownSyntax)}
         spellCheck={editorSpellCheck}
         searchQuery={searchQuery}
@@ -201,7 +237,6 @@ export function SessionEditorView({
         timeFormat={timeFormat}
         bulletAfterHeading={editorBulletAfterHeading}
         backspaceDeletesEmptyFirstBlock={dailyNote}
-        // The grip drag-reorders blocks and the "+" inserts a paragraph below.
         blockHandle={true}
         resolveImageUrl={resolveImageUrl}
         resolveWikiEmbed={resolveWikiEmbed}
@@ -210,7 +245,7 @@ export function SessionEditorView({
         saveFile={saveFile}
         // Claims links to local attachments (what saveFile inserts for a
         // dropped non-image file, or a vault's own attachment links) so they
-        // render as file pills, sized by resolveFileInfo.
+        // render as file pills.
         resolveFileLink={resolveFileLink}
         resolveFileInfo={resolveFileInfo}
         onWikiLinkClick={onWikiLinkClick}
@@ -226,9 +261,10 @@ export function SessionEditorView({
         pendingReplacementActions={aiMenu.pendingReplacementActions}
         onPendingReplacementResolve={aiMenu.onPendingReplacementResolve}
         onSlashMenuSearch={onSlashMenuSearch}
-        // Daily notes carry no title semantics (the date is their subject),
-        // so an empty leading H1 there is just an empty heading.
+        // The date is a daily note's subject, so an empty leading H1 there is
+        // just an empty heading.
         {...(dailyNote ? {} : { titlePlaceholder: 'Untitled' })}
+        initialSelection={initialSelection}
         // `reflect-note-surface` opts this primary editor into the reading
         // text size (Settings → Editor); compact MarkdownView previews that
         // also carry `reflect-editor` keep their own context size.

@@ -22,17 +22,23 @@ pub const REFLECT_DIR: &str = ".reflect";
 /// The index database's filename inside [`REFLECT_DIR`].
 pub const INDEX_FILE: &str = "index.sqlite";
 
+/// The vector width of `embedding_vectors`. A new width needs a migration
+/// that recreates the table, like 0025.
+pub const EMBEDDING_DIMS: usize = 256;
+
 /// `user_version` after every migration has run. Read-only consumers compare
 /// this against `PRAGMA user_version` to detect an index written by a newer
 /// (or older) app than they were built for.
-pub const LATEST_SCHEMA_VERSION: usize = 24;
+pub const LATEST_SCHEMA_VERSION: usize = 25;
 
 /// The oldest schema version whose app can still use an index at
 /// [`LATEST_SCHEMA_VERSION`]. Reflect and Reflect Beta share one index; an older
 /// app uses a newer one unchanged when this allows it.
 ///
 /// Keep it for an additive migration: new tables, indexes, or columns that an
-/// older app's inserts can omit. Set it to the new version for anything else.
+/// older app's inserts can omit. Keep it too when an older app's writes fail
+/// inside a transaction it already tolerates, like the vector width change in
+/// 0025. Set it to the new version for anything else.
 /// Data the indexer fills needs a `PROJECTION_VERSION` bump; a new derived
 /// table needs `ON DELETE CASCADE` to `notes(path)`.
 pub const MIN_COMPATIBLE_SCHEMA_VERSION: usize = 23;
@@ -142,6 +148,7 @@ mod schema {
             up(include_str!("../migrations/0022_drop_note_text.sql")),
             up(include_str!("../migrations/0023_task_ast_path.sql")),
             up(include_str!("../migrations/0024_note_visits.sql")),
+            up(include_str!("../migrations/0025_embedding_gemma.sql")),
         ])
     });
 
@@ -171,6 +178,30 @@ mod schema {
     }
 
     impl std::error::Error for SchemaError {}
+
+    impl SchemaError {
+        /// Whether SQLite reports the database file as damaged.
+        pub fn is_corrupt(&self) -> bool {
+            let SchemaError::Sqlite(err) = self else {
+                return false;
+            };
+            matches!(
+                err.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+            )
+        }
+    }
+
+    impl From<SchemaError> for reflect_types::AppError {
+        fn from(err: SchemaError) -> Self {
+            match err {
+                err @ SchemaError::TooNew { .. } => Self::IndexTooNew {
+                    message: err.to_string(),
+                },
+                err => Self::io(err.to_string()),
+            }
+        }
+    }
 
     impl From<rusqlite::Error> for SchemaError {
         fn from(err: rusqlite::Error) -> Self {
@@ -255,8 +286,27 @@ mod schema {
                     })
                 }
             }
+            Err(rusqlite_migration::Error::RusqliteError { err, .. }) => {
+                Err(SchemaError::Sqlite(err))
+            }
             Err(err) => Err(SchemaError::Migration(err.to_string())),
         }
+    }
+
+    /// Empties the database file in place and migrates it to the latest
+    /// schema. It works on a corrupt file and keeps the file in place, so
+    /// other connections and processes see the new empty database. Some
+    /// SQLite builds set the journal mode back to `delete` on a reset, so
+    /// this turns WAL on again.
+    pub fn reset(conn: &mut Connection) -> Result<(), SchemaError> {
+        use rusqlite::config::DbConfig;
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_RESET_DATABASE, true)?;
+        let vacuumed = conn.execute_batch("VACUUM");
+        let reset_off = conn.set_db_config(DbConfig::SQLITE_DBCONFIG_RESET_DATABASE, false);
+        vacuumed?;
+        reset_off?;
+        conn.execute_batch("PRAGMA journal_mode=WAL")?;
+        migrate(conn)
     }
 
     /// Stop at schema `version`, so schema-evolution tests can stage data in an
@@ -268,6 +318,7 @@ mod schema {
     }
 
     /// Open (creating if needed) and migrate `<root>/.reflect/index.sqlite`.
+    /// A file that is corrupt at open is reset to an empty index once.
     #[cfg(not(target_family = "wasm"))]
     pub fn open_index_at(root: &Path) -> Result<Connection, SchemaError> {
         register_sqlite_vec()?;
@@ -280,9 +331,22 @@ mod schema {
         // Wait briefly for a cross-process lock to clear instead of failing
         // writes instantly with SQLITE_BUSY ("database is locked").
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
-        migrate(&mut conn)?;
+        if let Err(err) = prepare(&mut conn) {
+            if !err.is_corrupt() {
+                return Err(err);
+            }
+            tracing::warn!(%err, "the index file is corrupt at open; resetting it");
+            reset(&mut conn)?;
+            prepare(&mut conn)?;
+        }
         Ok(conn)
+    }
+
+    /// Turns on WAL and foreign keys, then migrates.
+    #[cfg(not(target_family = "wasm"))]
+    fn prepare(conn: &mut Connection) -> Result<(), SchemaError> {
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+        migrate(conn)
     }
 
     /// Open `<root>/.reflect/index.sqlite` **read-only** (no create, no
@@ -443,6 +507,8 @@ mod schema {
 }
 
 #[cfg(feature = "vec")]
-pub use schema::{SchemaError, migrate, migrate_to, open_in_memory, register_sqlite_vec, validate};
+pub use schema::{
+    SchemaError, migrate, migrate_to, open_in_memory, register_sqlite_vec, reset, validate,
+};
 #[cfg(all(feature = "vec", not(target_family = "wasm")))]
 pub use schema::{open_index_at, open_index_read_only_at};

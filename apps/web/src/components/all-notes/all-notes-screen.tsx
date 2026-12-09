@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactElement,
+} from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { canTrashNote, foldTag } from '@reflect/core'
 import { Trash2 } from 'lucide-react'
@@ -6,7 +14,9 @@ import { Button } from '@/components/ui/button.tsx'
 import { useNoteLinkNavigation, type ModClickEvent } from '@/hooks/use-note-link-navigation.ts'
 import { useNoteRows } from '@/hooks/note-row-overlay.ts'
 import { queryKeys } from '@/lib/query-client.ts'
+import { useOpenNoteMenu } from '@/lib/notes/use-open-note-menu.ts'
 import { useListSelection } from '@/lib/selection/use-list-selection.ts'
+import { useFrozen } from '@/lib/use-frozen.ts'
 import { useScrollRestoration } from '@/lib/use-scroll-restoration.ts'
 import { useScrollToIndexBridge } from '@/lib/use-scroll-to-index-bridge.ts'
 import { useGraphInfo } from '@/providers/graph-provider.tsx'
@@ -21,7 +31,9 @@ import { useAllNotesKeyboard } from './use-all-notes-keyboard.ts'
 import { isModEvent } from '@meowdown/core'
 
 interface AllNotesScreenProps {
-  /** Active tag filter carried by the route (`null` = all non-daily notes). */
+  /**
+   * Active tag filter carried by the route (`null` = all non-daily notes).
+   */
   tag: string | null
 }
 
@@ -32,10 +44,8 @@ interface AllNotesScreenProps {
  * deliberately absent from the unfiltered view, but appear when they match the
  * active tag.
  *
- * Rows are multi-selectable (V1 parity): click to select (⌘ toggle, Shift
- * range), the indicator gutter toggles, the subject or a double-click opens.
- * Keyboard shortcuts act on the selection — ↑/↓ (Shift to extend), ⌘A select
- * all, Return open, ⌘⌫ trash (to the OS trash, after a confirm), Esc clear.
+ * Rows are multi-selectable (Reflect Classic parity), and keyboard shortcuts
+ * act on the selection. Trash goes to the OS trash, after a confirm.
  *
  * Owns its scroll container (the daily stream's shape, not `ScrollRestored`'s)
  * so the header and filter bar stay put while the virtualized table scrolls,
@@ -58,17 +68,20 @@ export function AllNotesScreen({ tag }: AllNotesScreenProps): ReactElement {
     enabled,
   })
   // Unfiltered, the list holds every note that can be trashed.
-  const notes = useNoteRows(indexedNotes, { complete: tag === null })
+  const liveNotes = useNoteRows(indexedNotes, { complete: tag === null })
   const { data: facets } = useQuery({
     queryKey: queryKeys.index.allNotesTags(graph?.root),
     queryFn: () => noteList.listNoteTags(),
     enabled,
   })
 
-  const ready = notes !== undefined
+  const ready = liveNotes !== undefined
+  // The last loaded list while a tag switch loads the next, so the table
+  // doesn't flash empty. The scroll restore still waits for the live list.
+  const notes = useFrozen(!ready, liveNotes)
   const { onScroll } = useScrollRestoration(scrollRef, ready)
 
-  // The flat, render-order paths the selection and its shortcuts act on.
+  // Render order, flat.
   const orderedPaths = useMemo(() => (notes ?? []).map((note) => note.path), [notes])
   const selection = useListSelection(orderedPaths)
   const openNote = useCallback(
@@ -89,19 +102,59 @@ export function AllNotesScreen({ tag }: AllNotesScreenProps): ReactElement {
   // acts on (snapshotted at open time, since the delete prunes the live
   // selection); the dialog owns the delete and its error. Daily rows remain
   // selectable for keyboard navigation, but are never valid trash targets.
-  const [confirmingTrash, setConfirmingTrash] = useState(false)
-  const [pendingPaths, setPendingPaths] = useState<readonly string[]>([])
+  const [pendingTrash, setPendingTrash] = useState<{
+    paths: readonly string[]
+    inSelection: boolean
+  } | null>(null)
   const trashableSelectedPaths = useMemo(
     () => [...selection.selected].filter((path) => canTrashNote(path)),
     [selection.selected],
   )
-  const openTrashConfirm = useCallback(() => {
-    if (trashableSelectedPaths.length === 0) {
-      return
+  const requestTrash = useCallback((paths: readonly string[], inSelection: boolean) => {
+    const trashable = paths.filter((path) => canTrashNote(path))
+    if (trashable.length > 0) {
+      setPendingTrash({ paths: trashable, inSelection })
     }
-    setPendingPaths(trashableSelectedPaths)
-    setConfirmingTrash(true)
-  }, [trashableSelectedPaths])
+  }, [])
+  const openTrashConfirm = useCallback(() => {
+    requestTrash(trashableSelectedPaths, true)
+  }, [requestTrash, trashableSelectedPaths])
+  const closeTrashConfirm = useCallback((open: boolean) => {
+    if (!open) {
+      setPendingTrash(null)
+    }
+  }, [])
+  const { clear: clearSelection, getSelected } = selection
+  const onTrashed = useCallback(() => {
+    if (pendingTrash?.inSelection ?? false) {
+      clearSelection()
+    }
+  }, [pendingTrash, clearSelection])
+
+  const openNoteMenu = useOpenNoteMenu()
+  // A selected row targets the whole selection, any other row only itself without selecting it.
+  const onListContextMenu = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (!(event.target instanceof Element)) {
+        return
+      }
+      const path = event.target.closest<HTMLElement>('[data-note-path]')?.dataset.notePath
+      const rows = notes ?? []
+      const note = rows.find((candidate) => candidate.path === path)
+      if (note === undefined) {
+        return
+      }
+      event.preventDefault()
+      const selected = getSelected()
+      const inSelection = selected.has(note.path)
+      openNoteMenu({
+        surface: 'allNotes',
+        notes: inSelection ? rows.filter((row) => selected.has(row.path)) : [note],
+        onTrash: (paths) => requestTrash(paths, inSelection),
+      })
+    },
+    [notes, getSelected, openNoteMenu, requestTrash],
+  )
 
   // The table owns the virtualizer; the bridge lets the keyboard nav pull an
   // off-screen (unmounted) row into view through the virtualizer's scrollToIndex.
@@ -158,6 +211,7 @@ export function AllNotesScreen({ tag }: AllNotesScreenProps): ReactElement {
         ref={scrollRef}
         data-testid="all-notes-scroll"
         onScroll={onScroll}
+        onContextMenu={onListContextMenu}
         className="min-h-0 flex-1 overflow-auto"
       >
         <AllNotesTable
@@ -170,10 +224,10 @@ export function AllNotesScreen({ tag }: AllNotesScreenProps): ReactElement {
       </div>
 
       <AllNotesTrashDialog
-        open={confirmingTrash}
-        onOpenChange={setConfirmingTrash}
-        paths={pendingPaths}
-        onTrashed={selection.clear}
+        open={pendingTrash !== null}
+        onOpenChange={closeTrashConfirm}
+        paths={pendingTrash?.paths ?? []}
+        onTrashed={onTrashed}
       />
     </div>
   )

@@ -1,44 +1,42 @@
 import { useState, type ReactNode } from 'react'
 import { page, userEvent, type Locator } from 'vitest/browser'
-import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import {
   createTestDatabaseService,
   createTestCoreServices,
   makeOpenTask as task,
+  TestTaskIndex,
   type TestCoreServices,
   type TestHapticsService,
   type TestStorageService,
 } from '@reflect/core/testing'
-import type { OpenTask, TaskAction, TaskService, TaskWriteResult } from '@reflect/core'
+import type { OpenTask } from '@reflect/core'
 import { createTestSystemPreferencesService } from '@reflect/app/testing'
-import { useRouterState } from '@/routing/router.tsx'
+import type { NoteEditorHandle } from '@/editor/note-editor.tsx'
+import { useRouterActions, useRouterState } from '@/routing/router.tsx'
 import { swipeDrawerClosed } from '@/test-utils/drawer.ts'
 import '@/test-utils/locator.ts'
 import { renderInApp } from '@/test-utils/render-in-app.tsx'
+import { spyOnTaskWrites, type TaskAction, type TaskWriteSpies } from '@/test-utils/task-writes.ts'
 import { act } from '@/test-utils/act.ts'
 import { scrollElement } from '@/test-utils/scroll.ts'
 import { MobileTasks } from './tasks.tsx'
-import { noop, returnFalse } from '@ocavue/utils'
+import { noop, returnFalse, sleep } from '@ocavue/utils'
 
 let haptics: TestHapticsService
 
 /**
- * The mobile Tasks tab (V1 mobile's third tab over Plan 18 data): desktop's
- * groups and guarded write-backs with a touch surface — checkbox toggles,
- * the quick-edit sheet (edit / schedule / complete / convert / open note /
- * delete), the filter sheet, and "+" add. The task service's reads and writes
- * are spied, like the desktop screen's tests; the sheet's markdown
- * editor is a textarea stand-in; grouping/merge
- * rules are unit-tested in task-visibility.test.ts.
+ * The task service's reads and writes are spied, and the sheet's markdown
+ * editor is a textarea stand-in. Grouping and merge rules are unit-tested in
+ * task-visibility.test.ts.
  */
 
 const editorProbe = vi.hoisted(() => ({ focusCalls: 0 }))
 
-// The sheet hosts the real markdown editor (desktop's inline task-editor
-// surface), which is covered separately. This stand-in is a
+// The real markdown editor is covered separately. This stand-in is a
 // textarea over the same NoteEditor contract: uncontrolled seed from
-// `initialContent`, `onChange` with the markdown, a **silent** `setMarkdown`
-// (no onChange echo, matching meowdown), plus probes for focus and wiki-link
+// `initialContent`, `onDocChange` on each edit, a **silent** `setMarkdown`
+// (no `onDocChange` echo, matching meowdown), plus probes for focus and wiki-link
 // clicks. Children (the Enter keymap) need the ProseKit context, so they are
 // not rendered.
 vi.mock('@/editor/note-editor.tsx', async () => {
@@ -46,16 +44,14 @@ vi.mock('@/editor/note-editor.tsx', async () => {
   return {
     NoteEditor: ({
       initialContent,
-      onChange,
+      onDocChange,
       onWikiLinkClick,
       handleRef,
     }: {
       initialContent: string
-      onChange?: (markdown: string) => void
+      onDocChange?: () => void
       onWikiLinkClick?: (options: { target: string; openInNewWindow: boolean }) => void
-      handleRef?: (
-        handle: import('@/editor/note-editor.tsx').NoteEditorHandle | null,
-      ) => void | (() => void)
+      handleRef?: (handle: NoteEditorHandle | null) => void | (() => void)
     }) => {
       const areaRef = useRef<HTMLTextAreaElement | null>(null)
       useEffect(() => {
@@ -71,6 +67,7 @@ vi.mock('@/editor/note-editor.tsx', async () => {
             editorProbe.focusCalls += 1
           },
           setSelection: noop,
+          getSelection: noop,
           getSelectedText: () => '',
           openSelectionMenu: noop,
           startPendingReplacement: returnFalse,
@@ -94,7 +91,7 @@ vi.mock('@/editor/note-editor.tsx', async () => {
             ref={areaRef}
             aria-label="Task text"
             defaultValue={initialContent}
-            onChange={(event) => onChange?.(event.target.value)}
+            onChange={() => onDocChange?.()}
           />
           {onWikiLinkClick !== undefined ? (
             <button
@@ -110,17 +107,13 @@ vi.mock('@/editor/note-editor.tsx', async () => {
   }
 })
 
-// The screen runs on the real `TaskService` of the test app services; each
-// test steers its reads and writes through these spies.
-let getOpenTasks: MockInstance<TaskService['getOpenTasks']>
-let getCompletedTasks: MockInstance<TaskService['getCompletedTasks']>
-let writeTask: MockInstance<TaskService['writeTask']>
-let insertTask: MockInstance<TaskService['insertTask']>
-
-/**
- * The result of a write that changed nothing the cache needs to re-address.
- */
-const WRITTEN: TaskWriteResult = { source: '', moved: [], inserted: [], tasks: [], updatedAt: 0 }
+// The screen runs on the real `TaskService` of the test app services. Each
+// test supplies the rows the index returns through `getOpenTasks` and
+// `getCompletedTasks`, and steers the writes through the spies.
+let getOpenTasks: Mock<() => Promise<OpenTask[]>>
+let getCompletedTasks: Mock<() => Promise<OpenTask[]>>
+let writeTask: TaskWriteSpies['writeTask']
+let insertTask: TaskWriteSpies['insertTask']
 
 type TaskActionKind = TaskAction['kind']
 
@@ -150,6 +143,19 @@ function RouteProbe(): ReactNode {
   return <output data-testid="route">{JSON.stringify(route)}</output>
 }
 
+function ArriveAgain(): ReactNode {
+  const { navigate } = useRouterActions()
+  return (
+    <button type="button" onClick={() => navigate({ kind: 'tasks' })}>
+      Arrive again
+    </button>
+  )
+}
+
+function getScroller(view: { getByRole: (role: 'list') => Locator }): HTMLElement {
+  return view.getByRole('list').element().parentElement!
+}
+
 /**
  * Holds the search text the way the shell does.
  */
@@ -158,10 +164,25 @@ function ShellTasks(): ReactNode {
   return <MobileTasks query={query} onQueryChange={setQuery} />
 }
 
-function renderScreen() {
+/**
+ * The screen under a button that unmounts and mounts it again.
+ */
+function RemountableTasks(): ReactNode {
+  const [shown, setShown] = useState(true)
+  return (
+    <>
+      <button type="button" onClick={() => setShown((value) => !value)}>
+        Remount
+      </button>
+      {shown ? <ShellTasks /> : null}
+    </>
+  )
+}
+
+function renderScreen(screen: ReactNode = <ShellTasks />) {
   return renderInApp(
     <>
-      <ShellTasks />
+      {screen}
       <RouteProbe />
     </>,
     {
@@ -214,13 +235,20 @@ async function revealSwipeActions(
 ): Promise<HTMLElement> {
   const body = await view.findByRole('button', { name: `Edit: ${label}` })
   const scroller = body.closest<HTMLElement>('[data-slot="swipe-row"]')!
-  await scrollElement({ element: scroller, left: 136, touch: true })
+  await scrollElement({ element: scroller, left: getOpenLeft(scroller), touch: true })
   return scroller
+}
+
+/**
+ * The scroll position of an open row: the width of its actions.
+ */
+function getOpenLeft(scroller: HTMLElement): number {
+  return scroller.querySelector<HTMLElement>('[data-slot="swipe-row-actions"]')!.offsetWidth
 }
 
 let storage: TestStorageService
 
-let core: Omit<TestCoreServices, 'tasks'> & { tasks: TaskService }
+let core: TestCoreServices
 
 beforeEach(async () => {
   await page.viewport(375, 700)
@@ -229,17 +257,14 @@ beforeEach(async () => {
     database: createTestDatabaseService(),
   })
   const { tasks } = core
-  getOpenTasks = vi.spyOn(tasks, 'getOpenTasks').mockResolvedValue([])
-  getCompletedTasks = vi.spyOn(tasks, 'getCompletedTasks').mockResolvedValue([])
-  writeTask = vi.spyOn(tasks, 'writeTask').mockResolvedValue(WRITTEN)
-  insertTask = vi.spyOn(tasks, 'insertTask').mockResolvedValue({
-    created: { astPath: [0], markdown: '', breadcrumbs: [], checked: false },
-    moved: [],
-    updatedAt: 0,
-  })
+  getOpenTasks = vi.fn<() => Promise<OpenTask[]>>().mockResolvedValue([])
+  getCompletedTasks = vi.fn<() => Promise<OpenTask[]>>().mockResolvedValue([])
+  const taskIndex = new TestTaskIndex(core.database, getOpenTasks, getCompletedTasks)
+  const spies = spyOnTaskWrites(tasks.commands, taskIndex)
+  writeTask = spies.writeTask
+  insertTask = spies.insertTask
   storage = core.storage
   haptics = core.mobile.haptics
-  // Today is 2026-06-14.
   core.clock.setNow(new Date(2026, 5, 14, 12).getTime())
   // A wiki-link tap resolves to this note.
   vi.spyOn(core.noteCreation, 'resolveOrCreateNoteWithTitle').mockResolvedValue({
@@ -341,7 +366,7 @@ describe('MobileTasks', () => {
 
     expect(haptics.impacts()).toBe(1)
     expect(writesOf('toggle')).toHaveLength(1)
-    // V1's middle state: the completed row stays visible, struck, reopenable.
+    // Reflect Classic's middle state: the completed row stays visible, struck, reopenable.
     await view.findByRole('button', { name: 'Reopen: buy milk' })
 
     // Archive hides this session's completed rows.
@@ -636,17 +661,20 @@ describe('MobileTasks', () => {
 
     await user.click(await view.findByRole('button', { name: 'Add a task to today' }))
 
-    await waitFor(() => expect(insertTask).toHaveBeenCalledWith('daily/2026-06-14.md'))
-    // The new (empty) task's quick-edit sheet opens to type into.
+    // The new (empty) task's quick-edit sheet opens to type into; nothing is written yet.
     const input = asTextArea(await view.findByRole('textbox', { name: 'Task text' }))
     expect(input.value).toBe('')
+    expect(insertTask).not.toHaveBeenCalled()
 
     await user.type(input, 'new thing')
     await swipeDrawerClosed()
-    expect(writesOf('setMarkdown')).toHaveLength(1)
-    expect(writeTask).toHaveBeenCalledWith(expect.anything(), [
-      { kind: 'setMarkdown', markdown: 'new thing' },
-    ])
+    await waitFor(() => {
+      expect(insertTask.mock.calls).toEqual([
+        ['daily/2026-06-14.md', { markdown: 'new thing', checked: false }],
+      ])
+    })
+    await expect.element(view.getByText('new thing')).toBeInTheDocument()
+    expect(writeTask).not.toHaveBeenCalled()
     await view.unmount()
   })
 
@@ -658,9 +686,15 @@ describe('MobileTasks', () => {
     await view.findByText('buy milk')
     await user.click(view.getByRole('button', { name: 'New task' }))
 
-    await waitFor(() => expect(insertTask).toHaveBeenCalledWith('daily/2026-06-14.md'))
     const input = asTextArea(await view.findByRole('textbox', { name: 'Task text' }))
     expect(input.value).toBe('')
+    await user.type(input, 'new thing')
+    await user.click(view.getByRole('button', { name: 'Complete' }))
+    await waitFor(() => {
+      expect(insertTask.mock.calls).toEqual([
+        ['daily/2026-06-14.md', { markdown: 'new thing', checked: true }],
+      ])
+    })
     await view.unmount()
   })
 
@@ -715,7 +749,7 @@ describe('MobileTasks', () => {
     await view.unmount()
   })
 
-  it('abandoning a "+"-added task deletes it instead of ghosting an empty row', async () => {
+  it('drops a "+"-added task left empty, with no write', async () => {
     getOpenTasks.mockResolvedValue([
       task({ text: 'jotted today', dailyDate: '2026-06-14', notePath: 'daily/2026-06-14.md' }),
     ])
@@ -724,10 +758,15 @@ describe('MobileTasks', () => {
 
     await user.click(await view.findByRole('button', { name: 'Add a task to today' }))
     await view.findByRole('textbox', { name: 'Task text' })
+    // The sheet hides the list behind it from the accessibility tree.
+    await expect
+      .element(view.getByRole('button', { name: 'Edit: Empty task', includeHidden: true }))
+      .toBeInTheDocument()
     await swipeDrawerClosed()
 
-    await waitFor(() => expect(writesOf('remove')).toHaveLength(1))
-    expect(writesOf('setMarkdown')).toHaveLength(0)
+    await waitFor(() => expect(view.queryByRole('button', { name: 'Edit: Empty task' })).toBeNull())
+    expect(insertTask).not.toHaveBeenCalled()
+    expect(writeTask).not.toHaveBeenCalled()
     await view.unmount()
   })
 
@@ -750,7 +789,7 @@ describe('MobileTasks', () => {
     ])
   })
 
-  it('deletes an abandoned "+"-added task when the screen unmounts', async () => {
+  it('writes a "+"-added task with text when the screen unmounts', async () => {
     getOpenTasks.mockResolvedValue([
       task({ text: 'jotted today', dailyDate: '2026-06-14', notePath: 'daily/2026-06-14.md' }),
     ])
@@ -758,11 +797,14 @@ describe('MobileTasks', () => {
     const view = await renderScreen()
 
     await user.click(await view.findByRole('button', { name: 'Add a task to today' }))
-    await view.findByRole('textbox', { name: 'Task text' })
+    await user.type(await view.findByRole('textbox', { name: 'Task text' }), 'new thing')
     await view.unmount()
 
-    await waitFor(() => expect(writesOf('remove')).toHaveLength(1))
-    expect(writesOf('setMarkdown')).toHaveLength(0)
+    await waitFor(() => {
+      expect(insertTask.mock.calls).toEqual([
+        ['daily/2026-06-14.md', { markdown: 'new thing', checked: false }],
+      ])
+    })
   })
 
   it('hides buckets through the filter sheet', async () => {
@@ -831,30 +873,24 @@ describe('MobileTasks', () => {
     await view.findByText('No tasks to show')
     await user.click(view.getByRole('button', { name: 'Add a task' }))
 
-    await waitFor(() => expect(insertTask).toHaveBeenCalledWith('daily/2026-06-14.md'))
-    await view.unmount()
-  })
-
-  it('surfaces a failed open-tasks read', async () => {
-    getOpenTasks.mockRejectedValue(new Error('no index'))
-    const view = await renderScreen()
-
-    await view.findByRole('alert')
-    await view.unmount()
-  })
-
-  it('reveals note and delete actions with a leftward swipe', async () => {
-    getOpenTasks.mockResolvedValue([task({ text: 'buy milk' })])
-    const view = await renderScreen()
-
-    const scroller = await revealSwipeActions(view, 'buy milk')
-
+    await view.findByRole('textbox', { name: 'Task text' })
+    // The sheet hides the list behind it from the accessibility tree.
     await expect
-      .element(view.getByRole('button', { name: 'Open note: buy milk' }))
+      .element(view.getByRole('heading', { name: /Current/, includeHidden: true }))
       .toBeInTheDocument()
-    await expect.element(view.getByRole('button', { name: 'Delete: buy milk' })).toBeInTheDocument()
-    expect(scroller.scrollLeft).toBe(136)
-    expect(page.getByRole('dialog').query()).toBeNull()
+    await view.unmount()
+  })
+
+  it('shows no error for a failed read and lists the tasks once a read lands', async () => {
+    getOpenTasks
+      .mockRejectedValueOnce(new Error('no index'))
+      .mockResolvedValue([task({ text: 'buy milk' })])
+    const view = await renderScreen()
+    await waitFor(() => expect(getOpenTasks).toHaveBeenCalledTimes(1))
+    expect(view.queryByRole('alert')).toBeNull()
+
+    await act(() => core.clock.advance(250))
+    await view.findByText('buy milk')
     await view.unmount()
   })
 
@@ -898,6 +934,165 @@ describe('MobileTasks', () => {
     await waitFor(() => expect(view.queryByRole('button', { name: 'Delete: buy milk' })).toBeNull())
     expect(scroller.scrollLeft).toBe(0)
     expect(page.getByRole('dialog').query()).toBeNull()
+    await view.unmount()
+  })
+
+  it('mounts only the rows near the viewport', async () => {
+    getOpenTasks.mockResolvedValue(
+      Array.from({ length: 300 }, (_, index) => task({ text: `task ${index}`, astPath: [index] })),
+    )
+    const view = await renderScreen()
+    view.container.style.height = '600px'
+
+    await view.findByText('task 0')
+    await expect
+      .poll(() => view.container.querySelectorAll('[data-task-key]').length)
+      .toBeLessThan(60)
+    await view.unmount()
+  })
+
+  it('keeps a group header at the top while its group is in view', async () => {
+    getOpenTasks.mockResolvedValue([
+      ...Array.from({ length: 100 }, (_, index) => {
+        return task({ text: `task ${index}`, astPath: [index] })
+      }),
+      ...Array.from({ length: 100 }, (_, index) => {
+        return task({
+          text: `zoo ${index}`,
+          notePath: 'notes/zoo.md',
+          noteTitle: 'Zoo',
+          astPath: [index],
+        })
+      }),
+    ])
+    const view = await renderScreen()
+    view.container.style.height = '600px'
+    await view.findByRole('heading', { name: 'N' })
+    const scroller = getScroller(view)
+    // How far the header of the group `name` is from the top of the scroller.
+    const headerOffset = (name: string): number | undefined => {
+      const heading = view.getByRole('heading', { name, exact: true }).query()
+      if (heading === null) {
+        return undefined
+      }
+      return heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+    }
+    const atRest = headerOffset('N')
+
+    await scrollElement({ element: scroller, top: 2000 })
+    await expect.poll(() => headerOffset('N')).toBe(atRest)
+
+    await scrollElement({ element: scroller, top: scroller.scrollHeight })
+    await expect.poll(() => headerOffset('Zoo')).toBe(atRest)
+    await view.unmount()
+  })
+
+  it('fills the space above the tab bar with rows while the list scrolls up', async () => {
+    getOpenTasks.mockResolvedValue(
+      Array.from({ length: 200 }, (_, index) => task({ text: `task ${index}`, astPath: [index] })),
+    )
+    const view = await renderScreen()
+    view.container.style.height = '600px'
+    await view.findByRole('heading', { name: 'N' })
+    const scroller = getScroller(view)
+    // How far the bottom of the last shown row is above the bottom of the scroller.
+    const blankBelowRows = (): number => {
+      const bottoms = [...view.container.querySelectorAll('[data-task-key]')]
+        .filter((row) => getComputedStyle(row).visibility === 'visible')
+        .map((row) => row.getBoundingClientRect().bottom)
+      return Math.round(scroller.getBoundingClientRect().bottom - Math.max(...bottoms))
+    }
+
+    await scrollElement({ element: scroller, top: 6000 })
+    await expect.poll(blankBelowRows).toBeLessThanOrEqual(0)
+    for (let step = 0; step < 10; step++) {
+      await scrollElement({ element: scroller, top: scroller.scrollTop - 40 })
+      expect(blankBelowRows()).toBeLessThanOrEqual(0)
+    }
+    await view.unmount()
+  })
+
+  it('restores the task at the top of the list after a remount', async () => {
+    getOpenTasks.mockResolvedValue(
+      Array.from({ length: 200 }, (_, index) => {
+        // Every third task wraps, so a row is not as tall as the size hint.
+        const text = index % 3 === 0 ? `task ${index} ${'long text '.repeat(12)}` : `task ${index}`
+        return task({ text, astPath: [index] })
+      }),
+    )
+    const view = await renderScreen(<RemountableTasks />)
+    view.container.style.height = '600px'
+    await view.findByRole('heading', { name: 'N' })
+    // The first task row below the stuck header and how far below it is.
+    const readTopRow = (): string | undefined => {
+      const header = view.getByRole('heading', { name: 'N' }).query()?.getBoundingClientRect()
+      const row = [...view.container.querySelectorAll('[data-task-key]')].find((element) => {
+        return header !== undefined && element.getBoundingClientRect().bottom > header.bottom
+      })
+      if (header === undefined || row === undefined) {
+        return undefined
+      }
+      const offset = Math.round(row.getBoundingClientRect().top - header.bottom)
+      return `${row.getAttribute('data-task-key')} ${offset}`
+    }
+    // virtua moves the list for some time after a scroll, while it measures rows.
+    const waitForRest = async (): Promise<void> => {
+      let last: string | undefined
+      let same = 0
+      for (let reads = 0; same < 5; reads++) {
+        expect(reads, 'the list did not come to rest').toBeLessThan(100)
+        await sleep(50)
+        const read = readTopRow()
+        same = read !== undefined && read === last ? same + 1 : 0
+        last = read
+      }
+    }
+
+    await scrollElement({ element: getScroller(view), top: 7000 })
+    await waitForRest()
+
+    // Read the row and unmount in one task, so the list cannot move in between.
+    const remount = view.getByRole('button', { name: 'Remount' }).element() as HTMLElement
+    const before = readTopRow()
+    await act(() => remount.click())
+    await act(() => remount.click())
+    await waitFor(() => expect(readTopRow()).toBe(before))
+    await view.unmount()
+  })
+
+  it('starts at the top on a new arrival', async () => {
+    getOpenTasks.mockResolvedValue(
+      Array.from({ length: 100 }, (_, index) => task({ text: `task ${index}`, astPath: [index] })),
+    )
+    const view = await renderScreen(
+      <>
+        <ArriveAgain />
+        <ShellTasks />
+      </>,
+    )
+    view.container.style.height = '600px'
+    await view.findByText('task 0')
+    const scroller = getScroller(view)
+    await scrollElement({ element: scroller, top: 2000 })
+
+    await userEvent.click(view.getByRole('button', { name: 'Arrive again' }))
+
+    await expect.poll(() => scroller.scrollTop).toBe(0)
+    await view.unmount()
+  })
+
+  it('closes a revealed row when the list scrolls', async () => {
+    getOpenTasks.mockResolvedValue(
+      Array.from({ length: 60 }, (_, index) => task({ text: `task ${index}`, astPath: [index] })),
+    )
+    const view = await renderScreen()
+    view.container.style.height = '600px'
+    await revealSwipeActions(view, 'task 0')
+    await expect.element(view.getByRole('button', { name: 'Delete: task 0' })).toBeInTheDocument()
+
+    await scrollElement({ element: getScroller(view), top: 40 })
+
+    await waitFor(() => expect(view.queryByRole('button', { name: 'Delete: task 0' })).toBeNull())
     await view.unmount()
   })
 

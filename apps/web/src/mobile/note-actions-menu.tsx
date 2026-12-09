@@ -7,6 +7,8 @@ import { usePinnedNotes } from '@/hooks/use-pinned-notes.ts'
 import { shareNote } from '@/mobile/share.ts'
 import { useAppServices, useCoreServices } from '@/services/services-provider.tsx'
 
+export const NOTE_DELETE_FAILED = 'Could not delete the note'
+
 /**
  * The confirmation before a note moves to the graph's trash.
  */
@@ -39,10 +41,10 @@ export function useNoteActions(path: string, onDeleted: () => void): NoteActions
   const { row: noteRow, settled: privacyReady } = useNoteRowState(path)
   const isPrivate = noteRow?.isPrivate ?? false
   const privacyActionLabel = !privacyReady
-    ? 'Loading privacy…'
+    ? 'Loading Privacy…'
     : isPrivate
-      ? 'Unlock note'
-      : 'Lock note'
+      ? 'Unlock Note'
+      : 'Lock Note'
   // Set while a delete runs, so a second confirm waits.
   const deletingRef = useRef(false)
 
@@ -71,7 +73,7 @@ export function useNoteActions(path: string, onDeleted: () => void): NoteActions
         } catch (cause) {
           deletingRef.current = false
           logger.error('delete failed:', errorMessage(cause))
-          throw new Error('Could not delete the note', { cause })
+          throw new Error(NOTE_DELETE_FAILED, { cause })
         }
         onDeleted()
         return
@@ -84,6 +86,7 @@ export function useNoteActions(path: string, onDeleted: () => void): NoteActions
       isPrivate,
       privacyReady,
       privacyActionLabel,
+      canShare: 'share' in navigator,
       canDelete: canTrashNote(path),
     }),
     runAction,
@@ -99,12 +102,14 @@ export function noteActionItems({
   isPrivate,
   privacyReady,
   privacyActionLabel,
+  canShare,
   canDelete,
 }: {
   isPinned: boolean
   isPrivate: boolean
   privacyReady: boolean
   privacyActionLabel: string
+  canShare: boolean
   canDelete: boolean
 }): ChromeMenuItem[] {
   const items: ChromeMenuItem[] = [
@@ -113,16 +118,21 @@ export function noteActionItems({
       id: 'pin',
       title: isPinned ? 'Unpin' : 'Pin',
       icon: isPinned ? 'pin-off' : 'pin',
+      destructive: false,
     },
     {
       type: 'action',
       id: 'privacy',
       title: privacyActionLabel,
       icon: privacyReady && isPrivate ? 'lock-open' : 'lock',
+      destructive: false,
       disabled: !privacyReady,
     },
-    { type: 'action', id: 'share', title: 'Share', icon: 'share' },
   ]
+  // The Android WebView has no Web Share API.
+  if (canShare) {
+    items.push({ type: 'action', id: 'share', title: 'Share', icon: 'share', destructive: false })
+  }
   if (!canDelete) {
     return items
   }

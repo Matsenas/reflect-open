@@ -14,13 +14,13 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
-use reflect_index_schema::{INDEX_FILE, REFLECT_DIR, is_compatible_schema, read_user_version};
+use reflect_index_schema::{
+    INDEX_FILE, MIN_COMPATIBLE_SCHEMA_VERSION, REFLECT_DIR, is_compatible_schema, read_user_version,
+};
 
 use crate::error::CliError;
-use crate::hash::hash_content;
 use crate::note_file::{read_note_text, walk_notes};
 
-/// A successfully-opened read-only index.
 pub struct OpenIndex {
     pub conn: Connection,
     /// The index schema is too new for this CLI; callers should warn.
@@ -33,11 +33,11 @@ pub enum IndexOpen {
     Opened(OpenIndex),
     /// No `.reflect/index.sqlite` on disk.
     Missing,
-    /// Present but unopenable/unreadable (e.g. WAL recovery needs a writer).
+    /// Present but unopenable/unreadable (e.g. WAL recovery needs a writer),
+    /// or older than the schema this CLI reads.
     Unusable(String),
 }
 
-/// Open the graph's index strictly read-only.
 pub fn open_read_only(root: &Path) -> IndexOpen {
     let file = root.join(REFLECT_DIR).join(INDEX_FILE);
     if !file.is_file() {
@@ -63,6 +63,12 @@ pub fn open_read_only(root: &Path) -> IndexOpen {
     };
     if version == 0 {
         return IndexOpen::Unusable("the index exists but has no schema yet".to_string());
+    }
+    if version < MIN_COMPATIBLE_SCHEMA_VERSION {
+        // The CLI never migrates, and the tables it reads changed since.
+        return IndexOpen::Unusable(
+            "the index is older than this CLI — open the graph in Reflect to update it".to_string(),
+        );
     }
     let compatible = match is_compatible_schema(&conn) {
         Ok(compatible) => compatible,
@@ -115,7 +121,7 @@ pub fn detect_staleness(conn: &Connection, root: &Path) -> Result<Staleness, Cli
                 }
                 if note.mtime_ms as i64 != mtime {
                     let changed = match read_note_text(&root.join(&note.rel_path)) {
-                        Ok(content) => hash_content(&content) != file_hash,
+                        Ok(content) => reflect_utils::note_hash(&content) != file_hash,
                         Err(_) => true,
                     };
                     if changed {

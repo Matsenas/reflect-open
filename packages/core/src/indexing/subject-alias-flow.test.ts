@@ -10,7 +10,7 @@ import {
 
 import { nextAliases, rewriteLinksForTitleChange } from './rename.ts'
 
-describe('v1 subject alias flow', () => {
+describe('Reflect Classic subject alias flow', () => {
   it('keeps `[[segment]]` links resolving after a `//` title is renamed away', async () => {
     const database = createTestDatabaseService()
     const aliases = nextAliases([], {
@@ -62,9 +62,8 @@ describe('v1 subject alias flow', () => {
         io: {
           sources: (targets) => index.wikiResolver.getLinkSources(targets),
           backlinks: (path) => index.backlinks.getBacklinks(path),
-          read: () => source,
-          write: (path, content) => {
-            writes[path] = content
+          edit: (path, transform) => {
+            writes[path] = transform(source)
           },
           resolve: (target) => index.wikiResolver.resolveWikiTarget(target),
         },
@@ -283,10 +282,9 @@ describe('v1 subject alias flow', () => {
         'notes/a-roadmap.md',
       ])
 
-      // Neither `🧠 Ideas` twin owns the name, so both surface by path; the
-      // claimed key still reaches the editor so its fallback folding can
-      // suppress a Create row that the writable resolver would refuse as
-      // ambiguous.
+      // Neither `🧠 Ideas` twin owns the name, so both surface by path. The
+      // claimed key still reaches the editor, so its fallback folding hides a
+      // Create row that the writable resolver would refuse as ambiguous.
       const ideasResult = await index.suggestions.suggestWikiLinkTargets('Ideas')
       // The twins claim `ideas` through their filename stems too.
       expect(ideasResult.claimedTargetKeys).toEqual(['ideas', '🧠 ideas'])

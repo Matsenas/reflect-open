@@ -230,6 +230,17 @@ pub struct MovedNoteAddress {
     pub daily_date: Option<String>,
 }
 
+/// What a write of the index projection committed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "codegen", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct IndexCommit {
+    /// The commit sequence of the index after the write: the number of
+    /// projection write transactions the running index session committed.
+    /// Absent when the generation was stale, so nothing was written.
+    pub seq: Option<u64>,
+}
+
 /// One `touch` entry: re-stamp `path`'s stored mtime to `mtime` (epoch ms, as
 /// listed by the file walk).
 #[derive(Debug, Deserialize)]
@@ -281,10 +292,25 @@ pub struct ChatMessageRow {
     pub created_ms: i64,
 }
 
-/// One chunk of a note, built in TS (`@reflect/core` chunker). `vector` is
-/// present only for new/changed chunks — `None` means "this chunk's hash
-/// already has a row; keep its vector, refresh its metadata" (positions and
-/// headings shift when text moves above an unchanged chunk).
+/// One chunk of a note for `embed_note_chunks`, built in TS (`@reflect/core`
+/// chunker). A chunk whose hash already has a row under the runtime's model
+/// keeps its vector and refreshes its metadata. The runtime embeds every other
+/// chunk.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ChunkToEmbed {
+    pub heading: Option<String>,
+    pub pos_from: i64,
+    pub pos_to: i64,
+    pub text: String,
+    pub content_hash: String,
+}
+
+/// One chunk of a note's new chunk set. `vector` is present only for
+/// new/changed chunks — `None` means "this chunk's hash already has a row;
+/// keep its vector, refresh its metadata" (positions and headings shift when
+/// text moves above an unchanged chunk).
 #[derive(Debug, Deserialize)]
 #[cfg_attr(feature = "codegen", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]

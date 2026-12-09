@@ -14,7 +14,6 @@ import {
 import {
   type GraphBootService,
   type AppCommandId,
-  type NativeContextMenuOptions,
   deepLinkForRoute,
   type Route,
 } from '@reflect/app'
@@ -32,16 +31,9 @@ import {
 } from '@reflect/core/testing'
 import { AudioMemoProvider } from '@/providers/audio-memo-provider.tsx'
 import { SidebarProvider } from '@/providers/sidebar-provider.tsx'
-import { UpdateProvider } from '@/providers/update-provider.tsx'
 import { expectLocatorToHaveCount } from '@/test-utils/expect.ts'
 import { renderInApp } from '@/test-utils/render-in-app.tsx'
 import { Sidebar } from './sidebar.tsx'
-
-const openNativeContextMenu = vi.fn((options: NativeContextMenuOptions) => {
-  return Promise.try(() => {
-    options.items[0]?.action()
-  })
-})
 
 const GRAPH = { root: '/notes', name: 'Notes', generation: 1 }
 
@@ -83,7 +75,6 @@ beforeEach(() => {
   commitNoteFrontmatter.mockReset().mockResolvedValue(undefined)
   openNoteWindow.mockReset().mockResolvedValue(true)
   aiProviders = [OPENAI]
-  openNativeContextMenu.mockClear()
 })
 
 const SIDEBAR_COMMANDS: readonly AppCommandId[] = [
@@ -122,7 +113,6 @@ async function renderSidebar(initialRoute?: Route) {
     appLayer.commands.handle(id, () => void ran.push(id), handlers.signal)
   }
   vi.spyOn(core.indexQuery, 'getPinnedNotes').mockImplementation(getPinnedNotes)
-  vi.spyOn(appLayer.nativeMenu, 'openContextMenu').mockImplementation(openNativeContextMenu)
   openRecent = vi.spyOn(core.graphSession, 'openRecent').mockResolvedValue(true)
   pickAndOpen = vi.spyOn(appLayer.graphBoot, 'pickAndOpen').mockResolvedValue()
   chooseGraph = vi.spyOn(appLayer.graphBoot, 'chooseGraph').mockResolvedValue()
@@ -149,15 +139,13 @@ async function renderSidebar(initialRoute?: Route) {
     route: initialRoute,
     wrapper: (children: ReactNode) => (
       <div style={{ width: 260, height: 560 }}>
-        <UpdateProvider autoCheck={false}>
-          <SidebarProvider>
-            <AudioMemoProvider graph={GRAPH}>{children}</AudioMemoProvider>
-          </SidebarProvider>
-        </UpdateProvider>
+        <SidebarProvider>
+          <AudioMemoProvider graph={GRAPH}>{children}</AudioMemoProvider>
+        </SidebarProvider>
       </div>
     ),
   })
-  return { view, ran, core, navigation: appLayer.navigation }
+  return { view, ran, core, navigation: appLayer.navigation, contextMenu: appLayer.contextMenu }
 }
 
 describe('Sidebar', () => {
@@ -232,7 +220,7 @@ describe('Sidebar', () => {
     const micButton = view.getByRole('button', { name: /record audio memo/i })
     await expect.element(micButton).toHaveAttribute('aria-disabled', 'true')
     // `aria-disabled` fails Playwright's enabled actionability check, but the
-    // element still receives real clicks — force past the check.
+    // element still receives real clicks, force past the check.
     await micButton.click({ force: true })
     expect(core.audioRecorder.calls().some((call) => call.method === 'start')).toBe(false)
   })
@@ -319,20 +307,13 @@ describe('Sidebar', () => {
     getPinnedNotes.mockResolvedValue([
       { path: 'notes/rust.md', title: 'Rust', dailyDate: null, pinnedOrder: null },
     ])
-    const { view } = await renderSidebar()
+    const { view, contextMenu } = await renderSidebar()
     const rust = view.getByRole('button', { name: 'Rust' })
 
     await rust.click({ button: 'right' })
 
-    await vi.waitFor(() => {
-      expect(openNativeContextMenu).toHaveBeenCalledWith({
-        items: [
-          expect.objectContaining({
-            text: 'Unpin Note',
-          }),
-        ],
-      })
-    })
+    await vi.waitFor(() => expect(contextMenu.popups()).toHaveLength(1))
+    contextMenu.select('unpin')
     await expectLocatorToHaveCount(view.getByRole('button', { name: 'Rust' }), 0)
     expect(commitNoteFrontmatter).toHaveBeenCalledWith('notes/rust.md', { pinned: false }, 1)
   })
@@ -342,10 +323,12 @@ describe('Sidebar', () => {
     getPinnedNotes.mockResolvedValue([
       { path: 'notes/rust.md', title: 'Rust', dailyDate: null, pinnedOrder: null },
     ])
-    const { view } = await renderSidebar()
+    const { view, contextMenu } = await renderSidebar()
     const rust = view.getByRole('button', { name: 'Rust' })
 
     await rust.click({ button: 'right' })
+    await vi.waitFor(() => expect(contextMenu.popups()).toHaveLength(1))
+    contextMenu.select('unpin')
 
     await vi.waitFor(() => {
       expect(commitNoteFrontmatter).toHaveBeenCalledWith('notes/rust.md', { pinned: false }, 1)
@@ -410,7 +393,7 @@ describe('Sidebar', () => {
     const { view } = await renderSidebar()
 
     await view.getByRole('button', { name: /Notes/ }).click()
-    await page.getByRole('menuitem', { name: 'Get Reflect apps…' }).click()
+    await page.getByRole('menuitem', { name: 'Get Reflect Apps…' }).click()
 
     const dialog = page.getByRole('dialog', { name: 'Take Reflect with you' })
     await expect.element(dialog).toBeVisible()
@@ -433,8 +416,8 @@ describe('Sidebar', () => {
     const graphTrigger = view.getByRole('button', { name: /Notes/ })
     graphTrigger.element().focus()
     await userEvent.keyboard('{Enter}')
-    await userEvent.keyboard('Get Reflect apps')
-    await expect.element(page.getByRole('menuitem', { name: 'Get Reflect apps…' })).toHaveFocus()
+    await userEvent.keyboard('Get Reflect Apps')
+    await expect.element(page.getByRole('menuitem', { name: 'Get Reflect Apps…' })).toHaveFocus()
     await userEvent.keyboard('{Enter}')
 
     const dialog = page.getByRole('dialog', { name: 'Take Reflect with you' })
@@ -446,14 +429,14 @@ describe('Sidebar', () => {
     await expect.element(graphTrigger).toHaveFocus()
 
     await userEvent.keyboard('{Enter}')
-    await expect.element(page.getByRole('menuitem', { name: 'Get Reflect apps…' })).toBeVisible()
+    await expect.element(page.getByRole('menuitem', { name: 'Get Reflect Apps…' })).toBeVisible()
   })
 
   it('the graph footer opens the current graph in the system file manager', async () => {
     const { view } = await renderSidebar()
 
     await view.getByRole('button', { name: /Notes/ }).click()
-    await page.getByRole('menuitem', { name: /reveal graph in finder/i }).click()
+    await page.getByRole('menuitem', { name: 'Reveal Graph in Finder' }).click()
 
     await vi.waitFor(() => expect(opener.revealedPaths()).toEqual(['/notes']))
   })

@@ -6,20 +6,22 @@ use rusqlite::Connection;
 
 use reflect_types::{
     AppError, AppResult, Backlink, BacklinkPage, BacklinkSourceCursor, ChatConversation,
-    ChatMessageRow, ChunkHash, ChunkHit, DailyNoteRow, EmbeddedChunk, GraphStats, IndexTouch,
+    ChatMessageRow, ChunkHit, DailyNoteRow, EmbeddableNote, GraphStats, IndexCommit, IndexTouch,
     IndexedNote, MovedNoteAddress, NoteFileFacts, NoteId, NoteListEntry, NotePrivacy, NoteRow,
-    PinnedNoteRow, RecentNoteRow, SearchHitRow, SearchRequest, TagFacet, TaskRow, TemplateEntry,
+    PinnedNoteRow, RecentNoteRow, SearchHitRow, SearchRequest, TagFacet, TaskRead, TemplateEntry,
     VisitedNote, WikiCandidates, WikiClaimMatch, WikiKeyWinner, WikiTitleCandidate,
     WikiWinningAlias,
 };
 
+use reflect_types::events::IndexCommitted;
+
 use crate::read;
-use crate::session::{Applied, IndexSession};
+use crate::session::IndexSession;
 
 /// Where a committed write is announced.
 pub trait IndexEvents {
-    /// Rows of the index changed.
-    fn index_written(&self);
+    /// Note rows of the index changed.
+    fn index_committed(&self, commit: &IndexCommitted);
 
     /// The rows of the note at `from` moved to `to`.
     fn note_moved(&self, from: &str, to: &str);
@@ -52,38 +54,29 @@ impl<'a> IndexCommands<'a> {
         self.session.read(self.read_generation, body)
     }
 
-    fn announce(&self, applied: Applied) {
-        if applied == Applied::Committed {
-            self.events.index_written();
-        }
-    }
-
     /// Applies one note's projection in one transaction. A stale generation
     /// writes nothing.
-    fn index_apply(&self, note: IndexedNote, generation: u64) -> AppResult<()> {
-        self.announce(
-            self.session
-                .apply(generation, std::slice::from_ref(&note))?,
-        );
-        Ok(())
+    fn index_apply(&self, note: IndexedNote, generation: u64) -> AppResult<IndexCommit> {
+        self.session.apply(generation, std::slice::from_ref(&note))
     }
 
     /// Applies many notes' projections in one transaction.
-    fn index_apply_batch(&self, notes: Vec<IndexedNote>, generation: u64) -> AppResult<()> {
-        self.announce(self.session.apply(generation, &notes)?);
-        Ok(())
+    fn index_apply_batch(
+        &self,
+        notes: Vec<IndexedNote>,
+        generation: u64,
+    ) -> AppResult<IndexCommit> {
+        self.session.apply(generation, &notes)
     }
 
     /// Removes a note and its embedding rows.
-    fn index_remove(&self, path: String, generation: u64) -> AppResult<()> {
-        self.announce(self.session.remove(generation, &path)?);
-        Ok(())
+    fn index_remove(&self, path: String, generation: u64) -> AppResult<IndexCommit> {
+        self.session.remove(generation, &path)
     }
 
     /// Wipes all derived tables. Chat history and note visits stay.
-    fn index_clear(&self, generation: u64) -> AppResult<()> {
-        self.announce(self.session.clear(generation)?);
-        Ok(())
+    fn index_clear(&self, generation: u64) -> AppResult<IndexCommit> {
+        self.session.clear(generation)
     }
 
     /// Moves a note's projection rows only.
@@ -93,24 +86,37 @@ impl<'a> IndexCommands<'a> {
         to: String,
         generation: u64,
         to_address: MovedNoteAddress,
-    ) -> AppResult<()> {
-        if self
+    ) -> AppResult<IndexCommit> {
+        let commit = self
             .session
-            .move_rows(generation, &from, &to, &to_address)?
-            == Applied::Committed
-        {
-            self.events.index_written();
+            .move_rows(generation, &from, &to, &to_address)?;
+        if commit.seq.is_some() {
             self.events.note_moved(&from, &to);
+        }
+        Ok(commit)
+    }
+
+    /// Re-stamps stored mtimes for notes whose content already matches disk.
+    fn index_touch(&self, entries: Vec<IndexTouch>, generation: u64) -> AppResult<IndexCommit> {
+        self.session.touch(generation, &entries)
+    }
+
+    /// Announces committed note rows to every window. The index writer of
+    /// the frontend calls this once for the writes of one run, and once with
+    /// no `paths` after a pass over the whole graph. A stale generation
+    /// announces nothing.
+    fn index_announce(
+        &self,
+        seq: u64,
+        paths: Option<Vec<String>>,
+        generation: u64,
+    ) -> AppResult<()> {
+        if self.session.current_generation()? == Some(generation) {
+            self.events.index_committed(&IndexCommitted { seq, paths });
         }
         Ok(())
     }
 
-    /// Re-stamps stored mtimes for notes whose content already matches disk.
-    fn index_touch(&self, entries: Vec<IndexTouch>, generation: u64) -> AppResult<()> {
-        self.session.touch(generation, &entries).map(drop)
-    }
-
-    /// Upserts one `index_meta` key.
     fn index_meta_set(&self, key: String, value: String, generation: u64) -> AppResult<()> {
         self.session.set_meta(generation, &key, &value).map(drop)
     }
@@ -142,24 +148,6 @@ impl<'a> IndexCommands<'a> {
             .map(drop)
     }
 
-    /// Replaces a note's embedding chunk set.
-    fn embed_apply(
-        &self,
-        path: String,
-        chunks: Vec<EmbeddedChunk>,
-        generation: u64,
-    ) -> AppResult<()> {
-        self.session
-            .apply_embeddings(generation, &path, &chunks)
-            .map(drop)
-    }
-
-    /// Drops a note's chunks and vectors.
-    fn embed_remove(&self, path: String, generation: u64) -> AppResult<()> {
-        self.session.remove_embeddings(generation, &path).map(drop)
-    }
-
-    /// The value of one `index_meta` key.
     fn index_meta_get(&self, key: String) -> AppResult<Option<String>> {
         self.read(|conn| read::meta::meta(conn, &key))
     }
@@ -169,7 +157,6 @@ impl<'a> IndexCommands<'a> {
         self.read(|conn| read::stats::graph_stats(conn, tag_limit))
     }
 
-    /// The row of the note at `path`.
     fn index_note(&self, path: String) -> AppResult<Option<NoteRow>> {
         self.read(|conn| read::notes::note(conn, &path))
     }
@@ -209,7 +196,6 @@ impl<'a> IndexCommands<'a> {
         self.read(|conn| read::notes::resolve_target(conn, &target, daily_path, &key))
     }
 
-    /// Whether a note is indexed at `path`.
     fn index_path_taken(&self, path: String) -> AppResult<bool> {
         self.read(|conn| read::notes::path_taken(conn, &path))
     }
@@ -228,14 +214,9 @@ impl<'a> IndexCommands<'a> {
         self.read(|conn| read::notes::person_owners(conn, &email_keys, &tag_key))
     }
 
-    /// The path of every note that gets embeddings, ascending.
-    fn index_embeddable_paths(&self) -> AppResult<Vec<String>> {
-        self.read(read::notes::embeddable_paths)
-    }
-
-    /// The hash and model of each stored chunk of the note at `path`.
-    fn embed_chunk_hashes(&self, path: String) -> AppResult<Vec<ChunkHash>> {
-        self.read(|conn| read::embed::chunk_hashes(conn, &path))
+    /// The file facts of every note that gets embeddings, by ascending path.
+    fn index_embeddable_notes(&self) -> AppResult<Vec<EmbeddableNote>> {
+        self.read(read::notes::embeddable_notes)
     }
 
     /// The All Notes list: every note, or the notes and dailies with a tag.
@@ -257,9 +238,17 @@ impl<'a> IndexCommands<'a> {
         self.read(read::lists::note_tags)
     }
 
-    /// The open or the completed tasks of every note but templates.
-    fn index_tasks(&self, checked: bool) -> AppResult<Vec<TaskRow>> {
-        self.read(|conn| read::tasks::tasks(conn, checked))
+    /// The tasks of every note but templates: all, or only the open or the
+    /// completed ones, or only those of the notes in `paths`.
+    fn index_tasks(
+        &self,
+        checked: Option<bool>,
+        paths: Option<Vec<String>>,
+    ) -> AppResult<TaskRead> {
+        // Taken before the query, so the rows are never older than `seq`.
+        let seq = self.session.commit_seq();
+        let notes = self.read(|conn| read::tasks::tasks(conn, checked, paths.as_deref(), false))?;
+        Ok(TaskRead { seq, notes })
     }
 
     /// The note that wins the wiki key `key`.
@@ -327,7 +316,6 @@ impl<'a> IndexCommands<'a> {
         self.read(|conn| read::suggest::winning_aliases(conn, &paths))
     }
 
-    /// The `private` flag of each indexed path in `paths`.
     fn index_note_privacy(&self, paths: Vec<String>) -> AppResult<Vec<NotePrivacy>> {
         self.read(|conn| read::notes::privacy(conn, &paths))
     }
@@ -357,7 +345,7 @@ impl<'a> IndexCommands<'a> {
         self.read(|conn| read::daily::dates_in_range(conn, &start, &end))
     }
 
-    /// The non-private daily notes in `start..=end`, newest first.
+    /// The non-private daily notes with content in `start..=end`, newest first.
     fn index_daily_notes(
         &self,
         start: String,
@@ -393,10 +381,8 @@ macro_rules! index_dispatch {
         desktop { $( $desktop:tt )* }
         shell { $( $shell:tt )* }
     ) => {
-        /// The commands that write the index.
         pub const INDEX_WRITE_COMMANDS: &[&str] = &[$( stringify!($write) ),*];
 
-        /// The commands that read the index.
         pub const INDEX_READ_COMMANDS: &[&str] = &[$( stringify!($read) ),*];
 
         impl IndexCommands<'_> {
@@ -427,7 +413,6 @@ macro_rules! index_dispatch {
 
 reflect_types::commands!(index_dispatch);
 
-/// Whether [`IndexCommands::dispatch`] has `command`.
 pub fn is_index_command(command: &str) -> bool {
     INDEX_WRITE_COMMANDS.contains(&command) || INDEX_READ_COMMANDS.contains(&command)
 }

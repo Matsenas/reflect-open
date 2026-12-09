@@ -3,11 +3,11 @@
 //! compose at runtime.
 
 use expect_test::{Expect, expect};
-use reflect_index_schema::LATEST_SCHEMA_VERSION;
+use reflect_index_schema::{EMBEDDING_DIMS, LATEST_SCHEMA_VERSION};
 use reflect_types::{
-    ChatConversation, ChatMessageRow, EmbeddedChunk, IndexedAlias, IndexedClaim, IndexedEmail,
-    IndexedLink, IndexedNote, IndexedTag, IndexedTask, LinkKind, MovedNoteAddress, NoteKind,
-    TagFacet, VisitedNote,
+    ChatConversation, ChatMessageRow, EmbeddedChunk, IndexCommit, IndexTouch, IndexedAlias,
+    IndexedClaim, IndexedEmail, IndexedLink, IndexedNote, IndexedTag, IndexedTask, LinkKind,
+    MovedNoteAddress, NoteKind, TagFacet, VisitedNote,
 };
 use rusqlite::Connection;
 use sea_query::{QueryStatementWriter, SqliteQueryBuilder};
@@ -31,7 +31,7 @@ use super::read::lists::{
 use super::read::meta::meta;
 use super::read::notes::privacy;
 use super::read::notes::{
-    embeddable_paths, file_facts, note as note_row, note_ids, path_taken, person_owners,
+    embeddable_notes, file_facts, note as note_row, note_ids, path_taken, person_owners,
     pinned_notes, random_note, resolve_target, templates,
 };
 use super::read::search::{RankedOptions, ranked_query, ranked_query_plan, recall_query, search};
@@ -53,7 +53,7 @@ use super::{Applied, FileIndexConnections, IndexConnections, IndexSession};
 use reflect_types::{BacklinkSourceCursor, SearchRequest};
 
 fn migrated() -> Connection {
-    // Registers sqlite-vec before migrating — the 0002 migration creates a
+    // Registers sqlite-vec before migrating: the 0002 migration creates a
     // vec0 table, so a raw rusqlite open would fail with "no such module".
     let mut conn = open_in_memory().expect("open");
     conn.execute_batch("PRAGMA foreign_keys=ON;").expect("fk");
@@ -258,7 +258,7 @@ fn preview_and_tag_keys_round_trip() {
     let notes = run_query(&conn, "SELECT preview FROM notes", &[]).unwrap();
     assert_eq!(notes[0]["preview"], Value::from("first body line"));
 
-    // Display casing and the TS-folded key are stored side by side — matching
+    // Display casing and the TS-folded key are stored side by side: matching
     // happens on tag_key (SQLite's lower() couldn't fold the É).
     let tags = run_query(&conn, "SELECT tag, tag_key FROM tags", &[]).unwrap();
     assert_eq!(tags[0]["tag"], Value::from("Café"));
@@ -608,7 +608,7 @@ fn asset_description_text_is_searchable_but_stays_out_of_the_preview() {
 fn pinned_migration_drops_stale_note_rows_for_reindex() {
     // Rows indexed before 0003 would keep is_pinned=0 even where the file
     // already says `pinned: true` (the open-time reconcile hash-skips
-    // unchanged files) — the migration wipes the projection so the next open
+    // unchanged files); the migration wipes the projection so the next open
     // re-indexes everything with the new column populated.
     let mut conn = open_in_memory().expect("open");
     migrate_to(&mut conn, 2).expect("migrate to v2");
@@ -769,7 +769,7 @@ fn reconcile_scan_classifies_candidates_orphans_and_skips() {
     assert_eq!(arrival.stored_mtime, None);
     assert_eq!(arrival.stored_hash, None);
 
-    // Only the vanished row is an orphan — eviction must not read as deletion.
+    // Only the vanished row is an orphan; eviction must not read as deletion.
     let orphan_paths: Vec<&str> = scan
         .orphans
         .iter()
@@ -802,7 +802,7 @@ fn touch_note_restamps_mtime_and_updated_at_without_creating_rows() {
     assert_eq!(rows[0]["mtime"], Value::from(4_200));
     assert_eq!(rows[0]["updated_at"], Value::from(4_200));
 
-    // A path with no row updates nothing — a touch must never resurrect a
+    // A path with no row updates nothing; a touch must never resurrect a
     // removed note.
     touch_note(&conn, "notes/gone.md", 4_200).unwrap();
     let count = run_query(&conn, "SELECT COUNT(*) AS n FROM notes", &[]).unwrap();
@@ -967,7 +967,7 @@ fn link_kind_check_rejects_unknown_kinds() {
 #[test]
 fn note_kind_daily_date_invariant_is_enforced() {
     // `kind` and `daily_date` both derive from the path in `buildIndexedNote`,
-    // so they agree by construction — the 0015 CHECK makes SQLite reject any
+    // so they agree by construction: the 0015 CHECK makes SQLite reject any
     // writer that drifts: kind = 'daily' iff daily_date is set.
     let conn = migrated();
 
@@ -1072,7 +1072,7 @@ fn kind_invariant_migration_wipes_the_projection_for_reindex() {
     }
 
     // The write path, the views, and the child cascades all bind to `notes`
-    // by name — prove they resolve against the recreated table.
+    // by name: prove they resolve against the recreated table.
     apply_note(&conn, &note("notes/a.md", "A", vec![wiki("Target")])).unwrap();
     apply_note(&conn, &note("notes/target.md", "Target", vec![])).unwrap();
     let backlink_sources: i64 = conn
@@ -1118,6 +1118,133 @@ fn open_index_at_creates_migrates_and_reopens() {
     let conn = open_index_at(root).expect("reopen");
     let rows = run_query(&conn, "SELECT count(*) AS n FROM notes", &[]).unwrap();
     assert_eq!(rows[0]["n"], Value::from(1));
+}
+
+/// Overwrites the root page of the table or index `name` in the index file
+/// under `root` with junk bytes.
+fn corrupt_root_page(root: &std::path::Path, name: &str) {
+    use std::io::{Seek, SeekFrom, Write};
+    let path = root.join(".reflect/index.sqlite");
+    let conn = open_index_at(root).expect("open");
+    let page_size: i64 = conn
+        .query_row("PRAGMA page_size", [], |row| row.get(0))
+        .unwrap();
+    let page: i64 = conn
+        .query_row(
+            "SELECT rootpage FROM sqlite_master WHERE name = ?1",
+            [name],
+            |row| row.get(0),
+        )
+        .unwrap();
+    drop(conn);
+    let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.seek(SeekFrom::Start(((page - 1) * page_size) as u64))
+        .unwrap();
+    file.write_all(&vec![0xA5; page_size as usize]).unwrap();
+}
+
+#[test]
+fn clear_resets_a_corrupt_index_file() {
+    // `links_source` breaks the cascade from `notes`; `search_fts_data`
+    // breaks the FTS5 delete.
+    for damaged in ["links_source", "search_fts_data"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let session = IndexSession::new();
+        let generation = session.open(root, &FileIndexConnections).unwrap();
+        session
+            .apply(generation, &[note("notes/a.md", "A", vec![wiki("B")])])
+            .unwrap();
+        drop(session);
+        corrupt_root_page(root, damaged);
+
+        let session = IndexSession::new();
+        let generation = session.open(root, &FileIndexConnections).unwrap();
+        assert!(
+            session.clear(generation).unwrap().seq.is_some(),
+            "{damaged}"
+        );
+        session
+            .apply(generation, &[note("notes/c.md", "C", vec![wiki("D")])])
+            .unwrap();
+        let reader = session.read_generation().unwrap();
+        let (integrity, notes) = session
+            .read(reader, |conn| {
+                let integrity: String =
+                    conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+                let notes: i64 =
+                    conn.query_row("SELECT count(*) FROM notes", [], |row| row.get(0))?;
+                Ok((integrity, notes))
+            })
+            .unwrap();
+        assert_eq!(integrity, "ok", "{damaged}");
+        assert_eq!(notes, 1, "{damaged}");
+    }
+}
+
+#[test]
+fn open_resets_an_index_file_with_a_damaged_header() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let session = IndexSession::new();
+    let generation = session.open(root, &FileIndexConnections).unwrap();
+    session
+        .apply(generation, &[note("notes/a.md", "A", vec![])])
+        .unwrap();
+    drop(session);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(root.join(".reflect/index.sqlite"))
+        .unwrap();
+    file.write_all(&[0xA5; 100]).unwrap();
+    drop(file);
+
+    let session = IndexSession::new();
+    let generation = session.open(root, &FileIndexConnections).unwrap();
+    let reader = session.read_generation().unwrap();
+    let notes: i64 = session
+        .read(reader, |conn| {
+            Ok(conn.query_row("SELECT count(*) FROM notes", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(notes, 0);
+    session
+        .apply(generation, &[note("notes/b.md", "B", vec![])])
+        .unwrap();
+}
+
+#[test]
+fn repair_resets_a_corrupt_index_once_per_open() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let session = IndexSession::new();
+    let generation = session.open(root, &FileIndexConnections).unwrap();
+    session
+        .apply(generation, &[note("notes/a.md", "A", vec![])])
+        .unwrap();
+    drop(session);
+    corrupt_root_page(root, "notes");
+
+    let session = IndexSession::new();
+    let generation = session.open(root, &FileIndexConnections).unwrap();
+    let read = || {
+        let reader = session.read_generation().unwrap();
+        session.read(reader, |conn| note_row(conn, "notes/a.md"))
+    };
+    let err = read().unwrap_err();
+    assert!(!session.repair(generation + 1, &err), "another generation");
+    assert!(session.repair(generation, &err));
+    assert_eq!(read().unwrap(), None);
+    let journal_mode: String = Connection::open(root.join(".reflect/index.sqlite"))
+        .unwrap()
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(journal_mode, "wal");
+    // The repair of this open is spent; a new open allows one again.
+    assert!(!session.repair(generation, &err));
+    let generation = session.open(root, &FileIndexConnections).unwrap();
+    assert!(session.repair(generation, &err));
 }
 
 #[test]
@@ -1174,13 +1301,13 @@ fn chunk(hash: &str, vector: Option<Vec<f32>>) -> EmbeddedChunk {
         pos_to: 10,
         text: format!("text {hash}"),
         content_hash: hash.to_string(),
-        model_id: "all-MiniLM-L6-v2".to_string(),
+        model_id: "test-model".to_string(),
         vector,
     }
 }
 
-fn vec384(fill: f32) -> Vec<f32> {
-    vec![fill; 384]
+fn vector(fill: f32) -> Vec<f32> {
+    vec![fill; EMBEDDING_DIMS]
 }
 
 /// Chunks only exist for indexed notes (apply_chunks guards on the row).
@@ -1212,8 +1339,8 @@ fn apply_chunks_inserts_new_and_drops_stale_with_their_vectors() {
         &conn,
         "notes/a.md",
         &[
-            chunk("h1", Some(vec384(0.1))),
-            chunk("h2", Some(vec384(0.2))),
+            chunk("h1", Some(vector(0.1))),
+            chunk("h2", Some(vector(0.2))),
         ],
     )
     .unwrap();
@@ -1223,7 +1350,7 @@ fn apply_chunks_inserts_new_and_drops_stale_with_their_vectors() {
     apply_chunks(
         &conn,
         "notes/a.md",
-        &[chunk("h2", None), chunk("h3", Some(vec384(0.3)))],
+        &[chunk("h2", None), chunk("h3", Some(vector(0.3)))],
     )
     .unwrap();
     assert_eq!(
@@ -1240,7 +1367,7 @@ fn apply_chunks_inserts_new_and_drops_stale_with_their_vectors() {
 fn unchanged_chunks_keep_vectors_but_refresh_positions() {
     let conn = migrated();
     index_note(&conn, "notes/a.md");
-    apply_chunks(&conn, "notes/a.md", &[chunk("h1", Some(vec384(0.5)))]).unwrap();
+    apply_chunks(&conn, "notes/a.md", &[chunk("h1", Some(vector(0.5)))]).unwrap();
     let mut moved = chunk("h1", None);
     moved.pos_from = 100;
     moved.pos_to = 140;
@@ -1257,6 +1384,17 @@ fn unchanged_chunks_keep_vectors_but_refresh_positions() {
 }
 
 #[test]
+fn reapplying_an_unchanged_chunk_set_changes_no_row() {
+    let conn = migrated();
+    index_note(&conn, "notes/a.md");
+    apply_chunks(&conn, "notes/a.md", &[chunk("h1", Some(vector(0.5)))]).unwrap();
+    let before = conn.total_changes();
+    apply_chunks(&conn, "notes/a.md", &[chunk("h1", None)]).unwrap();
+    assert_eq!(conn.total_changes(), before);
+    assert_eq!(vector_count(&conn), 1);
+}
+
+#[test]
 fn an_unchanged_chunk_without_a_stored_row_is_a_loud_error() {
     let conn = migrated();
     index_note(&conn, "notes/a.md");
@@ -1269,8 +1407,8 @@ fn remove_chunks_drops_rows_and_vectors_for_one_note_only() {
     let conn = migrated();
     index_note(&conn, "notes/a.md");
     index_note(&conn, "notes/b.md");
-    apply_chunks(&conn, "notes/a.md", &[chunk("a1", Some(vec384(0.1)))]).unwrap();
-    apply_chunks(&conn, "notes/b.md", &[chunk("b1", Some(vec384(0.2)))]).unwrap();
+    apply_chunks(&conn, "notes/a.md", &[chunk("a1", Some(vector(0.1)))]).unwrap();
+    apply_chunks(&conn, "notes/b.md", &[chunk("b1", Some(vector(0.2)))]).unwrap();
     remove_chunks(&conn, "notes/a.md").unwrap();
     assert_eq!(
         chunk_rows(&conn),
@@ -1283,7 +1421,7 @@ fn remove_chunks_drops_rows_and_vectors_for_one_note_only() {
 fn clear_index_wipes_embeddings_too() {
     let conn = migrated();
     index_note(&conn, "notes/a.md");
-    apply_chunks(&conn, "notes/a.md", &[chunk("a1", Some(vec384(0.1)))]).unwrap();
+    apply_chunks(&conn, "notes/a.md", &[chunk("a1", Some(vector(0.1)))]).unwrap();
     clear_index(&conn).unwrap();
     assert_eq!(chunk_rows(&conn), vec![]);
     assert_eq!(vector_count(&conn), 0);
@@ -1294,14 +1432,14 @@ fn knn_query_returns_nearest_chunk_first() {
     let conn = migrated();
     index_note(&conn, "notes/near.md");
     index_note(&conn, "notes/far.md");
-    let mut near = vec384(0.0);
+    let mut near = vector(0.0);
     near[0] = 1.0;
-    let mut far = vec384(0.0);
+    let mut far = vector(0.0);
     far[1] = 1.0;
     apply_chunks(&conn, "notes/near.md", &[chunk("n", Some(near))]).unwrap();
     apply_chunks(&conn, "notes/far.md", &[chunk("f", Some(far))]).unwrap();
 
-    let mut probe = vec![0.0f32; 384];
+    let mut probe = vec![0.0f32; EMBEDDING_DIMS];
     probe[0] = 0.9;
     let probe_json = format!(
         "[{}]",
@@ -1329,9 +1467,9 @@ fn knn_query_returns_nearest_chunk_first() {
 fn reindexing_a_note_keeps_its_chunks_but_true_deletion_drops_them() {
     let mut conn = migrated();
     apply_note(&conn, &note("notes/a.md", "Alpha", vec![])).unwrap();
-    apply_chunks(&conn, "notes/a.md", &[chunk("a1", Some(vec384(0.1)))]).unwrap();
+    apply_chunks(&conn, "notes/a.md", &[chunk("a1", Some(vector(0.1)))]).unwrap();
 
-    // Upsert path: apply_note re-creates the note row — chunks must survive
+    // Upsert path: apply_note re-creates the note row; chunks must survive
     // (the hash-skip depends on it).
     apply_note(&conn, &note("notes/a.md", "Alpha edited", vec![])).unwrap();
     assert_eq!(chunk_rows(&conn).len(), 1);
@@ -1349,15 +1487,15 @@ fn reindexing_a_note_keeps_its_chunks_but_true_deletion_drops_them() {
 #[test]
 fn embedding_vectors_use_cosine_distance() {
     // A probe pointing the same direction as a stored vector but at half its
-    // magnitude: cosine distance 0, L2 distance 0.5 — this test discriminates
+    // magnitude: cosine distance 0, L2 distance 0.5: this test discriminates
     // the metric (retrieve.ts thresholds raw distances as cosine).
     let conn = migrated();
     index_note(&conn, "notes/a.md");
-    let mut stored = vec384(0.0);
+    let mut stored = vector(0.0);
     stored[0] = 1.0;
     apply_chunks(&conn, "notes/a.md", &[chunk("a1", Some(stored))]).unwrap();
 
-    let mut probe = vec![0.0f32; 384];
+    let mut probe = vec![0.0f32; EMBEDDING_DIMS];
     probe[0] = 0.5;
     let probe_json = format!(
         "[{}]",
@@ -1388,17 +1526,17 @@ fn cosine_migration_preserves_stored_vectors() {
     // matching itself at cosine distance 0.
     let mut conn = open_in_memory().expect("open");
     migrate_to(&mut conn, 2).expect("migrate to 0002");
-    // Stage a note with raw SQL — apply_note writes is_pinned/pinned_order
+    // Stage a note with raw SQL: apply_note writes is_pinned/pinned_order
     // which don't exist until 0004, so we insert the v2-era columns directly.
     conn.execute_batch(
         "INSERT INTO notes(path, title, title_key, file_hash, mtime, updated_at) \
          VALUES('notes/a.md', 'A', 'a', 'h', 0, 0);",
     )
     .expect("stage v2 note");
-    apply_chunks(&conn, "notes/a.md", &[chunk("a1", Some(vec384(0.25)))]).unwrap();
+    apply_chunks(&conn, "notes/a.md", &[chunk("a1", Some(vec![0.25; 384]))]).unwrap();
     assert_eq!(vector_count(&conn), 1);
 
-    migrate(&mut conn).expect("migrate to latest");
+    migrate_to(&mut conn, 3).expect("migrate to 0003");
     assert_eq!(vector_count(&conn), 1);
 
     let vec_json = run_query(
@@ -1432,12 +1570,28 @@ fn cosine_migration_preserves_stored_vectors() {
 }
 
 #[test]
+fn gemma_migration_drops_the_384_dimension_vectors() {
+    let mut conn = open_in_memory().expect("open");
+    migrate_to(&mut conn, 24).expect("migrate to 0024");
+    index_note(&conn, "notes/a.md");
+    apply_chunks(&conn, "notes/a.md", &[chunk("a1", Some(vec![0.25; 384]))]).unwrap();
+    assert_eq!(vector_count(&conn), 1);
+
+    migrate(&mut conn).expect("migrate to latest");
+    assert_eq!(vector_count(&conn), 0);
+    assert!(chunk_rows(&conn).is_empty());
+    apply_chunks(&conn, "notes/a.md", &[chunk("a2", Some(vector(0.25)))]).unwrap();
+    assert_eq!(vector_count(&conn), 1);
+    assert!(apply_chunks(&conn, "notes/a.md", &[chunk("a3", Some(vec![0.25; 384]))]).is_err());
+}
+
+#[test]
 fn stored_vectors_round_trip_through_vec_to_json() {
     // `related_chunks` seeds KNN with `vec_to_json(embedding)`;
     // pin the function name + shape against the real extension.
     let conn = migrated();
     index_note(&conn, "notes/a.md");
-    apply_chunks(&conn, "notes/a.md", &[chunk("a1", Some(vec384(0.25)))]).unwrap();
+    apply_chunks(&conn, "notes/a.md", &[chunk("a1", Some(vector(0.25)))]).unwrap();
     let rows = run_query(
         &conn,
         "SELECT vec_to_json(v.embedding) AS vec
@@ -1465,10 +1619,10 @@ fn stored_vectors_round_trip_through_vec_to_json() {
 
 #[test]
 fn apply_chunks_for_an_unindexed_path_is_a_cleaning_no_op() {
-    // The embed pipeline can race index_remove: a late embed_apply for a
+    // The embed pipeline can race index_remove: a late embed_note_chunks for a
     // deleted note must not reinsert vectors for a dead path.
     let conn = migrated();
-    let result = apply_chunks(&conn, "notes/gone.md", &[chunk("g1", Some(vec384(0.1)))]);
+    let result = apply_chunks(&conn, "notes/gone.md", &[chunk("g1", Some(vector(0.1)))]);
     assert!(result.is_ok());
     assert_eq!(chunk_rows(&conn), vec![]);
     assert_eq!(vector_count(&conn), 0);
@@ -1497,12 +1651,12 @@ fn move_note_migrates_every_row_and_preserves_derived_state() {
         &note("notes/src.md", "Src", vec![wiki("Kept Title")]),
     )
     .unwrap();
-    apply_chunks(&conn, "notes/old.md", &[chunk("m1", Some(vec384(0.5)))]).unwrap();
+    apply_chunks(&conn, "notes/old.md", &[chunk("m1", Some(vector(0.5)))]).unwrap();
     let vectors_before = vector_count(&conn);
 
     move_in_txn(&mut conn, "notes/old.md", "notes/kept-title.md").unwrap();
 
-    // The notes row moved — same derived state, nothing re-created.
+    // The notes row moved: same derived state, nothing re-created.
     let row = run_query(
         &conn,
         "SELECT path, is_pinned, pinned_order FROM notes WHERE path = ?1",
@@ -1602,16 +1756,17 @@ fn move_note_without_a_source_row_is_a_no_op_success() {
 fn watcher_echo_after_a_move_is_benign_and_vectors_survive() {
     // The fs rename echoes back as remove(old) + upsert(new). Because the DB
     // moved first, the remove finds no rows and the upsert re-applies an
-    // identical projection — and embedding chunks (which live outside
+    // identical projection, and embedding chunks (which live outside
     // apply_note) keep their vectors. A rename must never trigger a re-embed.
     let mut conn = migrated();
     let mut moved = note("notes/old.md", "Kept Title", vec![]);
     moved.is_pinned = true;
     apply_note(&conn, &moved).unwrap();
-    apply_chunks(&conn, "notes/old.md", &[chunk("e1", Some(vec384(0.25)))]).unwrap();
+    apply_chunks(&conn, "notes/old.md", &[chunk("e1", Some(vector(0.25)))]).unwrap();
     move_in_txn(&mut conn, "notes/old.md", "notes/kept-title.md").unwrap();
 
-    // Echo: remove(old) — no rows — then upsert(new) — identical projection.
+    // Echo: remove(old) finds no rows, then upsert(new) re-applies an
+    // identical projection.
     use super::write::remove_note;
     remove_note(&conn, "notes/old.md").unwrap();
     let mut echoed = note("notes/kept-title.md", "Kept Title", vec![]);
@@ -1672,7 +1827,7 @@ fn chat_message_save_round_trips_and_upserts_the_conversation() {
         Value::from("What did I write about Rust?")
     );
 
-    // A later save bumps updated_ms but never rewrites title/created_ms —
+    // A later save bumps updated_ms but never rewrites title/created_ms;
     // the title is the conversation's identity, set once at creation.
     let mut later = conversation("c1");
     later.title = "ignored".to_string();
@@ -1720,7 +1875,7 @@ fn chat_message_resave_updates_by_id() {
 #[test]
 fn chat_message_seq_is_assigned_per_conversation() {
     // seq is computed inside the insert (MAX + 1 per conversation), never by
-    // the caller — the frontend's view can undercount the table (the read
+    // the caller: the frontend's view can undercount the table (the read
     // path drops rows it cannot parse), so a TS-derived counter could collide
     // with a row it never saw. Counters are independent per conversation, a
     // re-save keeps its slot, and the unique index stays on as a backstop.
@@ -1772,7 +1927,7 @@ fn chat_conversation_delete_cascades_to_messages() {
 
 #[test]
 fn clear_index_preserves_chat_history() {
-    // Chat rows are durable, not a rebuildable projection — the full-rebuild
+    // Chat rows are durable, not a rebuildable projection; the full-rebuild
     // wipe must leave them alone.
     let conn = migrated();
     apply_note(&conn, &note("notes/a.md", "A", vec![])).unwrap();
@@ -2018,7 +2173,7 @@ fn stale_generation_writes_are_dropped_end_to_end() {
         session
             .apply(stale, &[note("notes/a.md", "A", vec![])])
             .unwrap(),
-        Applied::Committed
+        IndexCommit { seq: Some(1) }
     );
     assert_eq!(note_count(&session), Value::from(1));
 
@@ -2032,10 +2187,13 @@ fn stale_generation_writes_are_dropped_end_to_end() {
         session
             .apply(stale, &[note("notes/b.md", "B", vec![])])
             .unwrap(),
-        Applied::Stale
+        IndexCommit { seq: None }
     );
     assert_eq!(note_count(&session), Value::from(1));
-    assert_eq!(session.remove(stale, "notes/a.md").unwrap(), Applied::Stale);
+    assert_eq!(
+        session.remove(stale, "notes/a.md").unwrap(),
+        IndexCommit { seq: None }
+    );
     assert_eq!(note_count(&session), Value::from(1));
     assert_eq!(
         session.record_visit(stale, "notes/a.md", 1).unwrap(),
@@ -2045,12 +2203,12 @@ fn stale_generation_writes_are_dropped_end_to_end() {
         session
             .apply(fresh, &[note("notes/b.md", "B", vec![])])
             .unwrap(),
-        Applied::Committed
+        IndexCommit { seq: Some(2) }
     );
     assert_eq!(note_count(&session), Value::from(2));
 
     // set_meta rides the same gate: stale stamps vanish, fresh ones land
-    // (and upsert — the projection-version stamp is written after every rebuild).
+    // (and upsert: the projection-version stamp is written after every rebuild).
     let meta = || {
         session
             .read(fresh, |conn| {
@@ -2116,6 +2274,129 @@ fn a_single_connection_host_queries_on_the_writer() {
         .apply(generation, &[note("notes/a.md", "A", vec![])])
         .unwrap();
     assert_eq!(note_count(&session), Value::from(1));
+}
+
+#[test]
+fn each_committed_index_write_adds_one_to_the_commit_seq() {
+    let graph_dir = tempfile::tempdir().expect("tempdir");
+    let (session, generation) = file_session(graph_dir.path());
+    assert_eq!(session.commit_seq(), 0);
+
+    let applied = session
+        .apply(
+            generation,
+            &[
+                note("notes/a.md", "A", vec![]),
+                note("notes/b.md", "B", vec![]),
+            ],
+        )
+        .unwrap();
+    assert_eq!(applied, IndexCommit { seq: Some(1) });
+    let touch = IndexTouch {
+        path: "notes/a.md".to_string(),
+        mtime: 5,
+    };
+    let touched = session.touch(generation, &[touch]).unwrap();
+    assert_eq!(touched, IndexCommit { seq: Some(2) });
+    let moved = session
+        .move_rows(
+            generation,
+            "notes/a.md",
+            "notes/c.md",
+            &moved_address("notes/c.md"),
+        )
+        .unwrap();
+    assert_eq!(moved, IndexCommit { seq: Some(3) });
+    let removed = session.remove(generation, "notes/b.md").unwrap();
+    assert_eq!(removed, IndexCommit { seq: Some(4) });
+    let cleared = session.clear(generation).unwrap();
+    assert_eq!(cleared, IndexCommit { seq: Some(5) });
+    assert_eq!(session.commit_seq(), 5);
+    assert_eq!(note_count(&session), Value::from(0));
+}
+
+#[test]
+fn a_write_that_does_not_commit_keeps_the_commit_seq() {
+    let graph_dir = tempfile::tempdir().expect("tempdir");
+    let (session, generation) = file_session(graph_dir.path());
+    session
+        .apply(generation, &[note("notes/a.md", "A", vec![])])
+        .unwrap();
+
+    let mut invalid = daily_note("daily/2026-01-02.md", "2026-01-02");
+    invalid.daily_date = None;
+    session
+        .apply(generation, &[note("notes/b.md", "B", vec![]), invalid])
+        .expect_err("the daily-date check rejects the batch");
+    assert_eq!(
+        session
+            .apply(generation + 1, &[note("notes/b.md", "B", vec![])])
+            .unwrap(),
+        IndexCommit { seq: None }
+    );
+    assert_eq!(session.commit_seq(), 1);
+    assert_eq!(note_count(&session), Value::from(1));
+}
+
+#[test]
+fn the_commit_seq_grows_over_every_open_of_one_session() {
+    let graph_a = tempfile::tempdir().expect("tempdir");
+    let graph_b = tempfile::tempdir().expect("tempdir");
+    let (session, generation) = file_session(graph_a.path());
+    let first = session
+        .apply(generation, &[note("notes/a.md", "A", vec![])])
+        .unwrap();
+    assert_eq!(first, IndexCommit { seq: Some(1) });
+
+    let generation = session.open(graph_b.path(), &FileIndexConnections).unwrap();
+    assert_eq!(session.commit_seq(), 1);
+    let other_graph = session
+        .apply(generation, &[note("notes/b.md", "B", vec![])])
+        .unwrap();
+    assert_eq!(other_graph, IndexCommit { seq: Some(2) });
+
+    let generation = session.open(graph_a.path(), &FileIndexConnections).unwrap();
+    let reopened = session.touch(generation, &[]).unwrap();
+    assert_eq!(reopened, IndexCommit { seq: Some(3) });
+}
+
+#[test]
+fn the_commit_seq_grows_over_a_reset_of_a_corrupt_index_file() {
+    let graph_dir = tempfile::tempdir().expect("tempdir");
+    let other_dir = tempfile::tempdir().expect("tempdir");
+    let root = graph_dir.path();
+    let (session, generation) = file_session(root);
+    session
+        .apply(generation, &[note("notes/a.md", "A", vec![wiki("B")])])
+        .unwrap();
+    // Opening another root closes the file, so the damage reaches the next open.
+    session
+        .open(other_dir.path(), &FileIndexConnections)
+        .unwrap();
+    corrupt_root_page(root, "links_source");
+
+    let generation = session.open(root, &FileIndexConnections).unwrap();
+    let cleared = session.clear(generation).unwrap();
+    assert_eq!(cleared, IndexCommit { seq: Some(2) });
+    let applied = session
+        .apply(generation, &[note("notes/a.md", "A", vec![])])
+        .unwrap();
+    assert_eq!(applied, IndexCommit { seq: Some(3) });
+
+    session
+        .open(other_dir.path(), &FileIndexConnections)
+        .unwrap();
+    corrupt_root_page(root, "notes");
+    let generation = session.open(root, &FileIndexConnections).unwrap();
+    let reader = session.read_generation().unwrap();
+    let err = session
+        .read(reader, |conn| note_row(conn, "notes/a.md"))
+        .unwrap_err();
+    assert!(session.repair(generation, &err));
+    let repaired = session
+        .apply(generation, &[note("notes/a.md", "A", vec![])])
+        .unwrap();
+    assert_eq!(repaired, IndexCommit { seq: Some(4) });
 }
 
 /// The root the shell walks for a reconcile scan comes from the session, not
@@ -2295,7 +2576,7 @@ fn daily_reads_keep_the_range_and_skip_empty_and_private_days() {
             .map(|row| row.daily_date)
             .collect()
     };
-    assert_eq!(dates(10), ["2026-06-30", "2026-06-02", "2026-06-01"]);
+    assert_eq!(dates(10), ["2026-06-30", "2026-06-01"]);
     assert_eq!(dates(1), ["2026-06-30"]);
 }
 
@@ -2472,9 +2753,18 @@ fn owner_reads_find_notes_by_asset_and_by_person_email() {
     assert_eq!(owners, ["notes/ada.md", "notes/other.md"]);
     assert!(path_taken(&conn, "notes/ada.md").unwrap());
     assert!(!path_taken(&conn, "notes/free.md").unwrap());
+    apply_chunks(&conn, "notes/other.md", &[chunk("o1", Some(vector(0.1)))]).unwrap();
+    let embeddable: Vec<(String, bool)> = embeddable_notes(&conn)
+        .unwrap()
+        .into_iter()
+        .map(|note| (note.path, note.embedded))
+        .collect();
     assert_eq!(
-        embeddable_paths(&conn).unwrap(),
-        ["notes/ada.md", "notes/other.md"]
+        embeddable,
+        [
+            ("notes/ada.md".to_string(), false),
+            ("notes/other.md".to_string(), true),
+        ]
     );
     assert_eq!(chunk_hashes(&conn, "notes/ada.md").unwrap(), []);
 }
@@ -2561,20 +2851,108 @@ fn tasks_split_by_checked_and_skip_templates() {
     let mut with_tasks = note("notes/a.md", "A", vec![]);
     with_tasks.is_pinned = true;
     with_tasks.tasks = vec![task(0, "open one", false), task(1, "done one", true)];
+    with_tasks.tasks[0].due_date = Some("2026-07-01".to_string());
     let mut template = note("templates/t.md", "T", vec![]);
     template.kind = NoteKind::Template;
     template.tasks = vec![task(0, "template task", false)];
     apply_note(&conn, &with_tasks).unwrap();
     apply_note(&conn, &template).unwrap();
 
-    let open = tasks(&conn, false).unwrap();
+    let open = tasks(&conn, Some(false), None, false).unwrap();
     assert_eq!(open.len(), 1);
-    assert_eq!(open[0].markdown, "open one");
-    assert_eq!(open[0].note_title, "A");
-    assert!(open[0].is_pinned && !open[0].checked);
-    let done = tasks(&conn, true).unwrap();
+    assert_eq!(
+        (open[0].path.as_str(), open[0].title.as_str()),
+        ("notes/a.md", "A")
+    );
+    assert_eq!(open[0].hash, "h");
+    assert!(open[0].is_pinned);
+    assert_eq!(open[0].tasks.len(), 1);
+    assert_eq!(open[0].tasks[0].markdown, "open one");
+    assert_eq!(open[0].tasks[0].ast_path, [0]);
+    assert!(!open[0].tasks[0].checked);
+    assert_eq!(open[0].tasks[0].due_date.as_deref(), Some("2026-07-01"));
+    let done = tasks(&conn, Some(true), None, false).unwrap();
     assert_eq!(done.len(), 1);
-    assert_eq!(done[0].markdown, "done one");
+    assert_eq!(done[0].tasks[0].markdown, "done one");
+    assert_eq!(done[0].tasks[0].due_date, None);
+}
+
+#[test]
+fn a_tasks_read_can_leave_out_private_notes() {
+    let conn = migrated();
+    let mut public = note("notes/public.md", "Public", vec![]);
+    public.tasks = vec![task(0, "shown", false)];
+    let mut private = note("notes/private.md", "Private", vec![]);
+    private.is_private = true;
+    private.tasks = vec![task(0, "hidden", false)];
+    apply_note(&conn, &public).unwrap();
+    apply_note(&conn, &private).unwrap();
+
+    let paths = |exclude_private| -> Vec<String> {
+        tasks(&conn, None, None, exclude_private)
+            .unwrap()
+            .into_iter()
+            .map(|note| note.path)
+            .collect()
+    };
+    assert_eq!(paths(false), ["notes/private.md", "notes/public.md"]);
+    assert_eq!(paths(true), ["notes/public.md"]);
+}
+
+#[test]
+fn a_tasks_read_groups_the_tasks_of_each_note() {
+    let conn = migrated();
+    for path in ["notes/b.md", "notes/a.md"] {
+        let mut with_tasks = note(path, path, vec![]);
+        with_tasks.tasks = vec![task(0, "first", false), task(1, "second", false)];
+        apply_note(&conn, &with_tasks).unwrap();
+    }
+
+    let counts: Vec<(String, usize)> = tasks(&conn, Some(false), None, false)
+        .unwrap()
+        .into_iter()
+        .map(|note| (note.path, note.tasks.len()))
+        .collect();
+    assert_eq!(
+        counts,
+        [("notes/a.md".to_string(), 2), ("notes/b.md".to_string(), 2)]
+    );
+}
+
+#[test]
+fn a_tasks_read_of_paths_returns_every_task_of_those_notes() {
+    let conn = migrated();
+    for path in ["notes/a.md", "notes/b.md"] {
+        let mut with_tasks = note(path, path, vec![]);
+        with_tasks.tasks = vec![task(0, "open", false), task(1, "done", true)];
+        apply_note(&conn, &with_tasks).unwrap();
+    }
+    apply_note(&conn, &note("notes/empty.md", "Empty", vec![])).unwrap();
+
+    let paths = ["notes/b.md", "notes/empty.md", "notes/absent.md"].map(String::from);
+    let read = tasks(&conn, None, Some(&paths), false).unwrap();
+    assert_eq!(read.len(), 1);
+    assert_eq!(
+        (read[0].path.as_str(), read[0].tasks.len()),
+        ("notes/b.md", 2)
+    );
+    let open = tasks(&conn, Some(false), Some(&paths), false).unwrap();
+    assert_eq!(open[0].tasks.len(), 1);
+}
+
+#[test]
+fn a_tasks_read_leaves_out_a_row_with_an_unreadable_address() {
+    let conn = migrated();
+    let mut with_tasks = note("notes/a.md", "A", vec![]);
+    with_tasks.tasks = vec![task(0, "kept", false), task(1, "dropped", false)];
+    with_tasks.tasks[0].breadcrumbs = vec!["Heading".to_string()];
+    with_tasks.tasks[1].ast_path = "[]".to_string();
+    apply_note(&conn, &with_tasks).unwrap();
+
+    let open = &tasks(&conn, Some(false), None, false).unwrap()[0].tasks;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].markdown, "kept");
+    assert_eq!(open[0].breadcrumbs, ["Heading"]);
 }
 
 #[test]
@@ -2776,24 +3154,24 @@ fn vector_reads_find_the_nearest_chunks_and_keep_private_notes_out_of_related() 
     let mut secret = note("notes/secret.md", "Secret", vec![]);
     secret.is_private = true;
     apply_note(&conn, &secret).unwrap();
-    let mut far = vec384(0.0);
+    let mut far = vector(0.0);
     far[0] = 1.0;
     // The note has two chunks that point in different directions; each one
     // seeds its own neighbour list.
-    let mut second = vec384(0.0);
+    let mut second = vector(0.0);
     second[1] = 1.0;
     let mut second_chunk = chunk("s2", Some(second.clone()));
     second_chunk.pos_from = 20;
     apply_chunks(
         &conn,
         "notes/self.md",
-        &[chunk("s1", Some(vec384(0.5))), second_chunk],
+        &[chunk("s1", Some(vector(0.5))), second_chunk],
     )
     .unwrap();
     index_note(&conn, "notes/other.md");
     second[2] = 0.1;
     apply_chunks(&conn, "notes/other.md", &[chunk("o1", Some(second))]).unwrap();
-    let mut near = vec384(0.5);
+    let mut near = vector(0.5);
     near[0] = 0.1;
     apply_chunks(&conn, "notes/near.md", &[chunk("n1", Some(near))]).unwrap();
     apply_chunks(&conn, "notes/secret.md", &[chunk("x1", Some(far.clone()))]).unwrap();
