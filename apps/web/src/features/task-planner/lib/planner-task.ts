@@ -199,3 +199,23 @@ export function comparePlannerTasks(left: PlannerTask, right: PlannerTask): numb
   const rightStart = right.schedule?.time?.start ?? -1
   return leftStart - rightStart || left.title.localeCompare(right.title)
 }
+
+const PLAIN_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\[\[[^[\]|]*\|([^[\]]*)\]\]/g, '$1'],
+  [/\[\[([^[\]]*)\]\]/g, '$1'],
+  [/\[([^[\]]*)\]\([^()\s]*\)/g, '$1'],
+  [/[*_~`]+/g, ''],
+  [/\s+/g, ' '],
+]
+
+/**
+ * A task's title as plain text on one line, for a calendar card: link
+ * targets and Markdown marks dropped.
+ */
+export function plainTaskTitle(title: string): string {
+  let plain = title
+  for (const [pattern, replacement] of PLAIN_PATTERNS) {
+    plain = plain.replace(pattern, replacement)
+  }
+  return plain.trim()
+}

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -13,11 +14,10 @@ import { useCalendarChangeInvalidation } from '@/lib/use-calendar.ts'
 import { InlineAlert } from '@/components/inline-alert.tsx'
 import { cn } from '@/lib/utils.ts'
 import { useCalendarEnabled, useTimeFormat } from '@/providers/settings-provider.tsx'
-import { useGoogleEvents } from '../google-calendar/use-google-calendar.ts'
+import { useDefaultCalendarColor, useGoogleEvents } from '../google-calendar/use-google-calendar.ts'
 import { AllDayCell } from './all-day-cell.tsx'
 import { DayColumn } from './day-column.tsx'
 import type { PlannerTask } from './lib/planner-task.ts'
-import type { PlannerColorId } from './lib/task-group.ts'
 import type { TaskSchedule, TimeRange } from './lib/task-schedule.ts'
 import { formatMinutes, HOUR_HEIGHT, minutesToOffset } from './lib/week-layout.ts'
 import { useNowMinutes } from './use-now-minutes.ts'
@@ -43,18 +43,21 @@ interface WeekGridProps {
    * Reports the first day in view as the calendar scrolls.
    */
   onFirstVisibleDayChange: (date: string) => void
+  /**
+   * The first day in view, as last reported: the all-day lane is as tall as
+   * the busiest day from it.
+   */
+  firstVisibleDay: string
   today: string
   /**
    * Scheduled tasks (open and completed) by their date.
    */
   itemsByDate: ReadonlyMap<string, readonly PlannerTask[]>
-  colorOf: (groupId: string) => PlannerColorId
   /**
    * Where the task being dragged would land, while it is over the calendar.
    */
   preview: TaskSchedule | null
   registerColumn: (date: string, element: HTMLElement | null) => void
-  onToggle: (item: PlannerTask) => void
   onOpen: (item: PlannerTask, openInNewWindow: boolean) => void
   onResize: (item: PlannerTask, time: TimeRange) => void
 }
@@ -103,12 +106,11 @@ export function WeekGrid({
   ref,
   initialWeek,
   onFirstVisibleDayChange,
+  firstVisibleDay,
   today,
   itemsByDate,
-  colorOf,
   preview,
   registerColumn,
-  onToggle,
   onOpen,
   onResize,
 }: WeekGridProps): ReactElement {
@@ -121,6 +123,19 @@ export function WeekGrid({
     })
   }, [range])
   const google = useGoogleEvents(days)
+  const taskColor = useDefaultCalendarColor()
+  const [allDayHeights, setAllDayHeights] = useState<ReadonlyMap<string, number>>(() => new Map())
+  const measureAllDay = useCallback((date: string, height: number) => {
+    setAllDayHeights((current) => {
+      return current.get(date) === height ? current : new Map(current).set(date, height)
+    })
+  }, [])
+  // The lane fits the busiest day in view, not the busiest day loaded.
+  let allDayHeight = 0
+  for (let offset = 0; offset < DAYS_IN_VIEW; offset += 1) {
+    const height = allDayHeights.get(addDaysToIsoDate(firstVisibleDay, offset)) ?? 0
+    allDayHeight = Math.max(allDayHeight, height)
+  }
   const nowMinutes = useNowMinutes()
   const scrollerRef = useRef<HTMLDivElement>(null)
   const firstNowRef = useRef(nowMinutes)
@@ -262,9 +277,10 @@ export function WeekGrid({
                     (item) => item.schedule?.time === null,
                   )}
                   googleEvents={google.events}
-                  colorOf={colorOf}
+                  taskColor={taskColor}
+                  contentHeight={allDayHeight}
+                  onMeasure={measureAllDay}
                   isPreview={preview !== null && preview.date === date && preview.time === null}
-                  onToggle={onToggle}
                   onOpen={onOpen}
                 />
               ))}
@@ -295,11 +311,10 @@ export function WeekGrid({
                   (item) => item.schedule?.time !== null,
                 )}
                 googleEvents={google.events}
-                colorOf={colorOf}
+                taskColor={taskColor}
                 preview={preview !== null && preview.date === date ? preview.time : null}
                 timeFormat={timeFormat}
                 registerColumn={registerColumn}
-                onToggle={onToggle}
                 onOpen={onOpen}
                 onResize={onResize}
               />

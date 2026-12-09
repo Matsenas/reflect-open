@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { useQueries } from '@tanstack/react-query'
+import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { z } from 'zod'
 import {
   createBrowserHttpService,
@@ -11,6 +11,7 @@ import { useAppServices, useCoreServices } from '@/services/services-provider.ts
 import { createTauriHttpService } from '@/services/tauri-http.ts'
 import {
   createGoogleCalendarService,
+  type GoogleAccountCalendars,
   type GoogleCalendarService,
   type GoogleCalendarState,
   type KeychainPort,
@@ -146,4 +147,32 @@ export function useGoogleEvents(days: readonly string[]): GoogleEventsResult {
   // Gate on `enabled`, not just the cache: the query keeps its last payload
   // after a disconnect, and those meetings must not linger on the grid.
   return enabled ? merged : DISCONNECTED
+}
+
+/**
+ * Every connected account's calendars, shared by the dialog and the planner.
+ */
+export function useGoogleCalendarList(): UseQueryResult<GoogleAccountCalendars[]> {
+  const service = useGoogleCalendarService()
+  const { accounts } = useGoogleCalendarState()
+  const accountIds = accounts.map((account) => account.id).join(' ')
+  return useQuery({
+    queryKey: ['google-calendar', 'calendars', accountIds],
+    queryFn: () => service.listCalendars(),
+    enabled: accounts.length > 0,
+    staleTime: 60_000,
+  })
+}
+
+/** Google Calendar's own colour for a new calendar, when none is known. */
+const FALLBACK_CALENDAR_COLOR = '#039be5'
+
+/**
+ * The colour of the default calendar, the first account's own, which tasks
+ * on the planner are drawn in.
+ */
+export function useDefaultCalendarColor(): string {
+  const { data } = useGoogleCalendarList()
+  const primary = data?.[0]?.calendars.find((calendar) => calendar.primary)
+  return primary?.color ?? FALLBACK_CALENDAR_COLOR
 }

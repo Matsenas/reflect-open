@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { InlineAlert } from '@/components/inline-alert.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
@@ -21,7 +21,11 @@ import {
 } from './google-calendar-service.ts'
 import type { GoogleOAuthClient } from './lib/google-oauth.ts'
 import { useCalendarVisibility } from './use-calendar-visibility.ts'
-import { useGoogleCalendarService, useGoogleCalendarState } from './use-google-calendar.ts'
+import {
+  useGoogleCalendarList,
+  useGoogleCalendarService,
+  useGoogleCalendarState,
+} from './use-google-calendar.ts'
 
 interface GoogleCalendarDialogProps {
   /** The element that opens the dialog. */
@@ -107,13 +111,7 @@ export function GoogleCalendarDialog({ trigger }: GoogleCalendarDialogProps): Re
   const { opener } = useAppServices()
   const queryClient = useQueryClient()
   const action = useAsyncAction()
-  const accountIds = accounts.map((account) => account.id).join(' ')
-  const calendars = useQuery({
-    queryKey: ['google-calendar', 'calendars', accountIds],
-    queryFn: () => service.listCalendars(),
-    enabled: accounts.length > 0,
-    staleTime: 60_000,
-  })
+  const calendars = useGoogleCalendarList()
   const calendarsOf = (account: string): readonly GoogleCalendarChoice[] | undefined => {
     if (calendars.error !== null) {
       return NO_CALENDARS

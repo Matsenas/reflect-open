@@ -250,6 +250,7 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
     | null
   >(null)
   const [saving, setSaving] = useState(false)
+  const [done, setDone] = useState(event.done)
   const editable = actions.canWrite && event.editable && canEditDetails(details)
   const invited = draft.response !== null
   const dirty = changedFields(original, draft).size > 0
@@ -327,15 +328,21 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
   }))
 
   const toggleDone = (): void => {
-    const done = !event.done
-    void actions.apply(
-      event.account,
-      [planDone(details, done)],
-      'Couldn’t update the event',
-      (events) => {
-        return events.map((cached) => (cached.id === event.id ? { ...cached, done } : cached))
-      },
-    )
+    const next = !done
+    // The panel shows the event as it was selected, so it keeps its own tick
+    // and puts it back when Google refuses.
+    setDone(next)
+    void actions
+      .apply(event.account, [planDone(details, next)], 'Couldn’t update the event', (events) => {
+        return events.map((cached) => {
+          return cached.id === event.id ? { ...cached, done: next } : cached
+        })
+      })
+      .then((saved) => {
+        if (!saved) {
+          setDone(!next)
+        }
+      })
   }
 
   const addGuest = (): void => {
@@ -380,17 +387,17 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
         <button
           type="button"
           role="checkbox"
-          aria-checked={event.done}
-          aria-label={event.done ? 'Mark as not done' : 'Mark as done'}
+          aria-checked={done}
+          aria-label={done ? 'Mark as not done' : 'Mark as done'}
           disabled={!actions.canWrite}
           onClick={toggleDone}
           style={{ '--group-color': event.color ?? 'var(--text-muted)' }}
           className={cn(
             'mt-1.5 flex size-4 flex-none items-center justify-center rounded-full border-[1.5px] border-(--group-color) text-white outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-            event.done && 'bg-(--group-color)',
+            done && 'bg-(--group-color)',
           )}
         >
-          {event.done ? <Check aria-hidden strokeWidth={3} className="size-2.5" /> : null}
+          {done ? <Check aria-hidden strokeWidth={3} className="size-2.5" /> : null}
         </button>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <input
@@ -399,11 +406,7 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
             readOnly={!editable}
             placeholder="Add title"
             onChange={(change) => update({ title: change.target.value })}
-            className={cn(
-              FIELD_CLASS_NAME,
-              'text-base font-semibold',
-              event.done && 'line-through',
-            )}
+            className={cn(FIELD_CLASS_NAME, 'text-base font-semibold', done && 'line-through')}
           />
           <textarea
             aria-label="Description"

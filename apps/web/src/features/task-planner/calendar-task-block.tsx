@@ -13,14 +13,13 @@ import {
 } from './lib/week-layout.ts'
 import { PLANNER_CARD_CLASS_NAME } from './planner-card-style.ts'
 import { usePlanner } from './planner-context.ts'
-import { PlannerTaskContent } from './planner-task-content.tsx'
+import { TaskEventContent } from './planner-task-content.tsx'
 
 interface CalendarTaskBlockProps {
   item: PlannerTask
   time: TimeRange
   lane: BlockLane
   timeFormat: '12h' | '24h'
-  onToggle: (item: PlannerTask) => void
   onOpen: (item: PlannerTask, openInNewWindow: boolean) => void
   onResize: (item: PlannerTask, time: TimeRange) => void
 }
@@ -36,7 +35,6 @@ export function CalendarTaskBlock({
   time,
   lane,
   timeFormat,
-  onToggle,
   onOpen,
   onResize,
 }: CalendarTaskBlockProps): ReactElement {
@@ -81,21 +79,20 @@ export function CalendarTaskBlock({
       }}
       className={cn(
         PLANNER_CARD_CLASS_NAME,
-        'absolute touch-none overflow-hidden py-0.5 pr-1.5 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+        'absolute touch-none overflow-hidden py-0.5 pr-1.5 pl-3 text-xs leading-5 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50',
         item.task.checked ? 'cursor-default' : 'cursor-grab',
         lane.layer > 0 && 'outline-1 outline-surface',
         isDragging && 'opacity-40',
         resized !== null && 'shadow-md',
       )}
     >
-      <PlannerTaskContent
+      <TaskEventContent
         item={item}
         detail={
           height >= 40
             ? `${formatMinutes(shown.start, timeFormat)} – ${formatMinutes(shown.end, timeFormat)}`
             : null
         }
-        onToggle={() => onToggle(item)}
       />
       {item.task.checked ? null : (
         <div

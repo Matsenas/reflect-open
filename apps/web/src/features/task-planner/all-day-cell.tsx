@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react'
+import { useLayoutEffect, useRef, type ReactElement } from 'react'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
 import { useDayEvents } from '@/lib/use-calendar.ts'
 import { cn } from '@/lib/utils.ts'
@@ -6,19 +6,17 @@ import type { GoogleCalendarEvent } from '../google-calendar/lib/google-events.t
 import { useGoogleEventActions } from '../google-calendar/use-google-event-actions.ts'
 import { dragId, type DropTarget } from './lib/planner-dnd.ts'
 import type { PlannerTask } from './lib/planner-task.ts'
-import type { PlannerColorId } from './lib/task-group.ts'
 import { rangeOnDay } from './lib/week-layout.ts'
-import { barColorStyle, groupColorStyle, PLANNER_CARD_CLASS_NAME } from './planner-card-style.ts'
+import { barColorStyle, PLANNER_CARD_CLASS_NAME } from './planner-card-style.ts'
 import { usePlanner } from './planner-context.ts'
-import { PlannerTaskContent } from './planner-task-content.tsx'
+import { TaskEventContent } from './planner-task-content.tsx'
 
 interface AllDayChipProps {
   item: PlannerTask
-  onToggle: (item: PlannerTask) => void
   onOpen: (item: PlannerTask, openInNewWindow: boolean) => void
 }
 
-function AllDayChip({ item, onToggle, onOpen }: AllDayChipProps): ReactElement {
+function AllDayChip({ item, onOpen }: AllDayChipProps): ReactElement {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: dragId('calendar', item.key),
     disabled: item.task.checked,
@@ -42,12 +40,12 @@ function AllDayChip({ item, onToggle, onOpen }: AllDayChipProps): ReactElement {
       title={item.task.noteTitle}
       className={cn(
         PLANNER_CARD_CLASS_NAME,
-        'touch-none py-0.5 pr-1.5 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+        'touch-none pr-1.5 pl-3 text-xs leading-5 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50',
         item.task.checked ? 'cursor-default' : 'cursor-grab',
         isDragging && 'opacity-40',
       )}
     >
-      <PlannerTaskContent item={item} onToggle={() => onToggle(item)} />
+      <TaskEventContent item={item} />
     </div>
   )
 }
@@ -62,12 +60,19 @@ interface AllDayCellProps {
    * The shown week's Google Calendar events; the cell picks its own day's.
    */
   googleEvents: readonly GoogleCalendarEvent[]
-  colorOf: (groupId: string) => PlannerColorId
+  /** The colour tasks are drawn in: the default calendar's. */
+  taskColor: string
+  /**
+   * How tall the lane's items are on the busiest day in view; every cell
+   * takes that height so the lane fits the week shown.
+   */
+  contentHeight: number
+  /** Reports how tall this day's items are, as they change. */
+  onMeasure: (date: string, height: number) => void
   /**
    * Whether the task being dragged would land here.
    */
   isPreview: boolean
-  onToggle: (item: PlannerTask) => void
   onOpen: (item: PlannerTask, openInNewWindow: boolean) => void
 }
 
@@ -80,9 +85,10 @@ export function AllDayCell({
   date,
   items,
   googleEvents,
-  colorOf,
+  taskColor,
+  contentHeight,
+  onMeasure,
   isPreview,
-  onToggle,
   onOpen,
 }: AllDayCellProps): ReactElement {
   const data: DropTarget = { kind: 'allDay', date }
@@ -90,57 +96,71 @@ export function AllDayCell({
   const events = useDayEvents(date).filter((event) => event.allDay)
   const { selectedKey, select } = usePlanner()
   const googleActions = useGoogleEventActions()
+  const contentRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const content = contentRef.current
+    if (content === null) {
+      return
+    }
+    const observer = new ResizeObserver(() => onMeasure(date, content.offsetHeight))
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [date, onMeasure])
   return (
     <div
       ref={setNodeRef}
+      // The padding (2px a side) and the empty lane's 32px floor are added here.
+      style={{ height: Math.max(contentHeight + 4, 32) }}
       className={cn(
-        'flex min-h-8 flex-col gap-0.5 border-l border-border p-0.5',
+        'overflow-hidden border-l border-border p-0.5 transition-[height] duration-150',
         isPreview && 'bg-accent/10',
       )}
     >
-      {events.map((event) => (
-        <div
-          key={`${event.id}:${event.startsAt}`}
-          className="truncate rounded-md border border-border-strong bg-surface-sunken px-1.5 text-xs leading-5 font-medium text-text-secondary"
-        >
-          {event.title}
-        </div>
-      ))}
-      {googleEvents
-        .filter((event) => {
-          return event.allDay && rangeOnDay(event.startsAt, event.endsAt, date) !== null
-        })
-        .map((event) => (
+      <div ref={contentRef} className="flex flex-col gap-0.5">
+        {events.map((event) => (
           <div
-            key={event.id}
-            data-planner-selectable
-            data-selected={selectedKey === `google:${event.id}` ? 'true' : undefined}
-            onClick={(click) => {
-              select({
-                key: `google:${event.id}`,
-                remove:
-                  googleActions.canWrite && event.editable
-                    ? () => googleActions.remove(event)
-                    : undefined,
-                event,
-                anchor: click.currentTarget,
-              })
-            }}
-            style={barColorStyle(event.color)}
-            className={cn(
-              PLANNER_CARD_CLASS_NAME,
-              'relative cursor-default truncate pr-1.5 pl-3 text-xs leading-5 font-medium',
-              event.done && 'line-through opacity-60',
-            )}
+            key={`${event.id}:${event.startsAt}`}
+            className="truncate rounded-md border border-border-strong bg-surface-sunken px-1.5 text-xs leading-5 font-medium text-text-secondary"
           >
             {event.title}
           </div>
         ))}
-      {items.map((item) => (
-        <div key={item.key} style={groupColorStyle(colorOf(item.groupId))}>
-          <AllDayChip item={item} onToggle={onToggle} onOpen={onOpen} />
-        </div>
-      ))}
+        {googleEvents
+          .filter((event) => {
+            return event.allDay && rangeOnDay(event.startsAt, event.endsAt, date) !== null
+          })
+          .map((event) => (
+            <div
+              key={event.id}
+              data-planner-selectable
+              data-selected={selectedKey === `google:${event.id}` ? 'true' : undefined}
+              onClick={(click) => {
+                select({
+                  key: `google:${event.id}`,
+                  remove:
+                    googleActions.canWrite && event.editable
+                      ? () => googleActions.remove(event)
+                      : undefined,
+                  event,
+                  anchor: click.currentTarget,
+                })
+              }}
+              style={barColorStyle(event.color)}
+              className={cn(
+                PLANNER_CARD_CLASS_NAME,
+                'relative cursor-default truncate pr-1.5 pl-3 text-xs leading-5 font-medium',
+                event.done && 'line-through opacity-60',
+              )}
+            >
+              {event.title}
+            </div>
+          ))}
+        {items.map((item) => (
+          <div key={item.key} style={barColorStyle(taskColor)}>
+            <AllDayChip item={item} onOpen={onOpen} />
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

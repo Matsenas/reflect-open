@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { OpenTask } from '@reflect/core'
-import { buildPlannerTasks, getTaskTitle, placeTask, retitleTask } from './planner-task.ts'
+import {
+  buildPlannerTasks,
+  getTaskTitle,
+  placeTask,
+  plainTaskTitle,
+  retitleTask,
+} from './planner-task.ts'
 
 function row(markdown: string, astPath: number[], overrides: Partial<OpenTask> = {}): OpenTask {
   return {
@@ -120,5 +126,16 @@ describe('daily-note tasks', () => {
     const item = only('Call mom [[2026-11-20]] 09:00-09:30')
     expect(item.schedule).toEqual({ date: '2026-11-20', time: { start: 540, end: 570 } })
     expect(item.implied).toBe(false)
+  })
+})
+
+describe('plainTaskTitle', () => {
+  it('drops link targets and Markdown marks', () => {
+    expect(plainTaskTitle('Read [[Atomic Habits]] with **Ann**')).toBe(
+      'Read Atomic Habits with Ann',
+    )
+    expect(plainTaskTitle('Call [[People/Ann|Ann]] about [the doc](https://x.y/z)')).toBe(
+      'Call Ann about the doc',
+    )
   })
 })

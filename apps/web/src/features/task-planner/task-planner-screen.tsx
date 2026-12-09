@@ -16,7 +16,7 @@ import { INBOX_GROUP_ID, resolvePlannerGroups, type PlannerColorId } from './lib
 import { formatDuration, REPEAT_LABELS } from './lib/task-meta.ts'
 import { DEFAULT_DURATION_MINUTES, type TimeRange } from './lib/task-schedule.ts'
 import { formatMinutes, minutesToOffset } from './lib/week-layout.ts'
-import { groupColorStyle, PLANNER_CARD_CLASS_NAME } from './planner-card-style.ts'
+import { barColorStyle, PLANNER_CARD_CLASS_NAME } from './planner-card-style.ts'
 import {
   PlannerContext,
   type PlannerContextValue,
@@ -25,7 +25,8 @@ import {
 import { PlannerHeader } from './planner-header.tsx'
 import { PlannerSidebar } from './planner-sidebar.tsx'
 import { ALL_TAB } from './planner-tabs.tsx'
-import { PlannerTaskContent } from './planner-task-content.tsx'
+import { TaskEventContent } from './planner-task-content.tsx'
+import { useDefaultCalendarColor } from '../google-calendar/use-google-calendar.ts'
 import { usePlannerActions } from './use-planner-actions.ts'
 import { usePlannerDisplay } from './use-planner-display.ts'
 import { usePlannerDrag, type PlannerDrop } from './use-planner-drag.ts'
@@ -71,6 +72,7 @@ export function TaskPlannerScreen(): ReactElement {
   const rootRef = useRef<HTMLDivElement>(null)
   const newTodoRef = useRef<HTMLInputElement>(null)
   const gridRef = useRef<WeekGridHandle>(null)
+  const taskColor = useDefaultCalendarColor()
   const [initialWeek] = useState(() => getUserWeekStart(today, weekStartDay))
   // The first day in view: the header names its week, and the arrows step
   // a week from it.
@@ -195,7 +197,6 @@ export function TaskPlannerScreen(): ReactElement {
     [dateFormat, timeFormat, today],
   )
 
-  const onToggle = useCallback((item: PlannerTask) => actions.toggle(item), [actions])
   const onResize = useCallback(
     (item: PlannerTask, time: TimeRange) => {
       if (item.schedule !== null) {
@@ -386,12 +387,11 @@ export function TaskPlannerScreen(): ReactElement {
               ref={gridRef}
               initialWeek={initialWeek}
               onFirstVisibleDayChange={setFirstVisibleDay}
+              firstVisibleDay={firstVisibleDay}
               today={today}
               itemsByDate={itemsByDate}
-              colorOf={colorOf}
               preview={drag.preview}
               registerColumn={drag.registerColumn}
-              onToggle={onToggle}
               onOpen={openNote}
               onResize={onResize}
             />
@@ -402,13 +402,13 @@ export function TaskPlannerScreen(): ReactElement {
               // and as tall as its duration.
               <div
                 style={{
-                  ...groupColorStyle(colorOf(drag.active.groupId)),
+                  ...barColorStyle(taskColor),
                   ...(drag.cardWidth > 0 ? { width: drag.cardWidth } : {}),
                   height: Math.max(minutesToOffset(drag.active.duration) - 2, 18),
                 }}
-                className={`${PLANNER_CARD_CLASS_NAME} cursor-grabbing overflow-hidden py-0.5 pr-1.5 pl-3 shadow-md`}
+                className={`${PLANNER_CARD_CLASS_NAME} cursor-grabbing overflow-hidden py-0.5 pr-1.5 pl-3 text-xs leading-5 shadow-md select-none`}
               >
-                <PlannerTaskContent item={drag.active} />
+                <TaskEventContent item={drag.active} />
               </div>
             )}
           </DragOverlay>

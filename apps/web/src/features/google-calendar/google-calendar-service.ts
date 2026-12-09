@@ -138,6 +138,8 @@ export interface GoogleCalendarChoice {
   readonly color: string | null
   /** Whether it shows when the user has not chosen: ticked in Google Calendar. */
   readonly shownByDefault: boolean
+  /** The account's own calendar, where new events go. */
+  readonly primary: boolean
 }
 
 export interface GoogleAccountCalendars {
@@ -434,6 +436,7 @@ class GoogleCalendarServiceImpl implements GoogleCalendarService {
             title: entry.summaryOverride ?? entry.summary ?? entry.id,
             color: entry.backgroundColor ?? null,
             shownByDefault: defaults.has(entry.id),
+            primary: entry.primary === true,
           }))
         return { account, calendars }
       }),

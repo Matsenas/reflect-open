@@ -2,7 +2,7 @@ import type { ReactElement } from 'react'
 import { Check } from 'lucide-react'
 import { MarkdownPreview } from '@/editor/markdown-preview.tsx'
 import { cn } from '@/lib/utils.ts'
-import type { PlannerTask } from './lib/planner-task.ts'
+import { plainTaskTitle, type PlannerTask } from './lib/planner-task.ts'
 
 interface PlannerTaskContentProps {
   item: PlannerTask
@@ -62,6 +62,32 @@ export function PlannerTaskContent({
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+interface TaskEventContentProps {
+  item: PlannerTask
+  /**
+   * A line under the title, such as the card's time range.
+   */
+  detail?: string | null
+}
+
+/**
+ * A task drawn as a calendar event: its title as plain text on one line and
+ * the time under it, struck through once done.
+ */
+export function TaskEventContent({ item, detail = null }: TaskEventContentProps): ReactElement {
+  const title = plainTaskTitle(item.title)
+  return (
+    <div className={cn('min-w-0', item.task.checked && 'line-through opacity-60')}>
+      <div className={cn('truncate font-medium', title === '' && 'text-text-muted')}>
+        {title === '' ? 'Untitled task' : title}
+      </div>
+      {detail === null ? null : (
+        <div className="truncate text-[11px] leading-4 tabular-nums text-text-muted">{detail}</div>
+      )}
     </div>
   )
 }

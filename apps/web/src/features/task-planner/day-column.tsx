@@ -10,7 +10,6 @@ import { CalendarEventBlock } from './calendar-event-block.tsx'
 import { CalendarTaskBlock } from './calendar-task-block.tsx'
 import type { DropTarget } from './lib/planner-dnd.ts'
 import type { PlannerTask } from './lib/planner-task.ts'
-import type { PlannerColorId } from './lib/task-group.ts'
 import type { TimeRange } from './lib/task-schedule.ts'
 import {
   HOUR_HEIGHT,
@@ -21,7 +20,7 @@ import {
   rangeOnDay,
   type DayBlock,
 } from './lib/week-layout.ts'
-import { groupColorStyle } from './planner-card-style.ts'
+import { barColorStyle } from './planner-card-style.ts'
 import { usePlanner } from './planner-context.ts'
 
 interface DayColumnProps {
@@ -38,14 +37,14 @@ interface DayColumnProps {
    * The shown week's Google Calendar events; the column picks its own day's.
    */
   googleEvents: readonly GoogleCalendarEvent[]
-  colorOf: (groupId: string) => PlannerColorId
   /**
    * Where the task being dragged would land in this column, if here.
    */
   preview: TimeRange | null
+  /** The colour tasks are drawn in: the default calendar's. */
+  taskColor: string
   timeFormat: '12h' | '24h'
   registerColumn: (date: string, element: HTMLElement | null) => void
-  onToggle: (item: PlannerTask) => void
   onOpen: (item: PlannerTask, openInNewWindow: boolean) => void
   onResize: (item: PlannerTask, time: TimeRange) => void
 }
@@ -63,11 +62,10 @@ export function DayColumn({
   nowMinutes,
   items,
   googleEvents,
-  colorOf,
   preview,
+  taskColor,
   timeFormat,
   registerColumn,
-  onToggle,
   onOpen,
   onResize,
 }: DayColumnProps): ReactElement {
@@ -203,13 +201,12 @@ export function DayColumn({
       {items.map((item) => {
         const time = item.schedule?.time
         return time === null || time === undefined ? null : (
-          <div key={item.key} style={groupColorStyle(colorOf(item.groupId))} className="contents">
+          <div key={item.key} style={barColorStyle(taskColor)} className="contents">
             <CalendarTaskBlock
               item={item}
               time={time}
               lane={lanes.get(item.key) ?? FULL_LANE}
               timeFormat={timeFormat}
-              onToggle={onToggle}
               onOpen={onOpen}
               onResize={onResize}
             />
