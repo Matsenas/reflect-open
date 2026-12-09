@@ -57,7 +57,7 @@ describe('resizeToOffset', () => {
 describe('layoutDayBlocks', () => {
   it('gives a lone block the full width', () => {
     const lanes = layoutDayBlocks([{ id: 'a', start: 60, end: 120 }])
-    expect(lanes.get('a')).toEqual({ left: 0, width: 1, depth: 0 })
+    expect(lanes.get('a')).toEqual({ left: 0, width: 1, level: 0, layer: 0 })
   })
 
   it('keeps the earlier block full width and indents the ones that start inside it', () => {
@@ -67,10 +67,20 @@ describe('layoutDayBlocks', () => {
       { id: 'c', start: 120, end: 150 },
       { id: 'd', start: 300, end: 360 },
     ])
-    expect(lanes.get('a')).toEqual({ left: 0, width: 1, depth: 0 })
-    expect(lanes.get('b')).toEqual({ left: 0.5, width: 0.5, depth: 1 })
-    expect(lanes.get('c')).toEqual({ left: 0.75, width: 0.25, depth: 2 })
-    expect(lanes.get('d')).toEqual({ left: 0, width: 1, depth: 0 })
+    expect(lanes.get('a')).toEqual({ left: 0, width: 1, level: 0, layer: 0 })
+    expect(lanes.get('b')).toEqual({ left: 0.5, width: 0.5, level: 1, layer: 1 })
+    expect(lanes.get('c')).toEqual({ left: 0.75, width: 0.25, level: 2, layer: 2 })
+    expect(lanes.get('d')).toEqual({ left: 0, width: 1, level: 0, layer: 0 })
+  })
+
+  it('spans the full width again over an indented block once the first has ended', () => {
+    const lanes = layoutDayBlocks([
+      { id: 'first', start: 600, end: 690 },
+      { id: 'long', start: 660, end: 1200 },
+      { id: 'late', start: 900, end: 960 },
+    ])
+    expect(lanes.get('long')).toEqual({ left: 0.5, width: 0.5, level: 1, layer: 1 })
+    expect(lanes.get('late')).toEqual({ left: 0, width: 1, level: 0, layer: 2 })
   })
 
   it('splits blocks that start together side by side', () => {
@@ -78,16 +88,8 @@ describe('layoutDayBlocks', () => {
       { id: 'a', start: 60, end: 120 },
       { id: 'b', start: 60, end: 120 },
     ])
-    expect(lanes.get('a')).toEqual({ left: 0, width: 0.5, depth: 0 })
-    expect(lanes.get('b')).toEqual({ left: 0.5, width: 0.5, depth: 0 })
-  })
-
-  it('does not indent past a block that has ended', () => {
-    const lanes = layoutDayBlocks([
-      { id: 'a', start: 60, end: 120 },
-      { id: 'b', start: 120, end: 180 },
-    ])
-    expect(lanes.get('b')).toEqual({ left: 0, width: 1, depth: 0 })
+    expect(lanes.get('a')).toEqual({ left: 0, width: 0.5, level: 0, layer: 0 })
+    expect(lanes.get('b')).toEqual({ left: 0.5, width: 0.5, level: 0, layer: 0 })
   })
 })
 

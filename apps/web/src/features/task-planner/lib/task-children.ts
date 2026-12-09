@@ -149,3 +149,51 @@ export function addSubtask(source: string, task: TaskLine, text: string): string
   lines.splice(block.end, 0, `${block.childIndent}+ [ ] ${text.trim()}`)
   return lines.join('\n')
 }
+
+/**
+ * The lines indented under the task (its notes and subtodos), with the
+ * task's own indentation taken off so they can sit under the task anywhere.
+ * Empty when it has none or its line cannot be found.
+ */
+export function taskChildLines(source: string, task: TaskLine): string[] {
+  const block = findTaskBlock(source, task)
+  if (block === null) {
+    return []
+  }
+  const indent = indentOf(block.lines[block.index] ?? '')
+  return block.lines
+    .slice(block.index + 1, block.end)
+    .map((line) => (line.startsWith(indent) ? line.slice(indent.length) : line.trimStart()))
+}
+
+/**
+ * The source without the task's line and everything indented under it.
+ */
+export function removeTaskBlock(source: string, task: TaskLine): string {
+  const block = findTaskBlock(source, task)
+  if (block === null) {
+    return source
+  }
+  return [...block.lines.slice(0, block.index), ...block.lines.slice(block.end)].join('\n')
+}
+
+/**
+ * The source with `children` (as {@link taskChildLines} gives them) put
+ * under the last open task whose text is `markdown`, the one just added.
+ */
+export function insertChildLines(source: string, markdown: string, children: string[]): string {
+  const firstLine = markdown.split('\n')[0]?.trimEnd() ?? ''
+  const count = source.split('\n').filter((line) => {
+    const match = TASK_LINE_RE.exec(line)
+    return match !== null && match[2] === ' ' && (match[3] ?? '').trimEnd() === firstLine
+  }).length
+  const block = findTaskBlock(source, { markdown, checked: false, occurrence: count - 1 })
+  if (block === null || children.length === 0) {
+    return source
+  }
+  const indent = indentOf(block.lines[block.index] ?? '')
+  const indented = children.map((line) => (line.trim() === '' ? line : `${indent}${line}`))
+  return [...block.lines.slice(0, block.end), ...indented, ...block.lines.slice(block.end)].join(
+    '\n',
+  )
+}

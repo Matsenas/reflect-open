@@ -9,6 +9,7 @@ import {
   type DragEndEvent,
   type AutoScrollOptions,
   type DragMoveEvent,
+  type Modifier,
   type DragOverEvent,
   type DragStartEvent,
   type Over,
@@ -43,6 +44,17 @@ export interface PlannerDrag {
    * The task being dragged, for the drag overlay.
    */
   readonly active: PlannerTask | null
+  /**
+   * Where the drag started, and the width of a day column then: the drag
+   * overlay is a calendar card of that width.
+   */
+  readonly activeSource: DragSource | null
+  readonly cardWidth: number
+  /**
+   * The overlay's modifiers: a row from the list is held by its top-left
+   * corner, so the card and the slot it would take line up.
+   */
+  readonly overlayModifiers: Modifier[]
   /**
    * The slot the dragged task would take if dropped now.
    */
@@ -93,6 +105,45 @@ const AUTO_SCROLL: AutoScrollOptions = {
   acceleration: 3,
 }
 
+/** Where the pointer holds a card dragged in from the list. */
+const LIST_GRIP = { x: 14, y: 10 }
+
+/**
+ * Hold a card dragged in from the list by its top-left corner, whatever
+ * part of the wider row the pointer pressed.
+ */
+const holdByCorner: Modifier = ({ activatorEvent, activeNodeRect, transform }) => {
+  if (!(activatorEvent instanceof PointerEvent) || activeNodeRect === null) {
+    return transform
+  }
+  return {
+    ...transform,
+    x: transform.x + activatorEvent.clientX - activeNodeRect.left - LIST_GRIP.x,
+    y: transform.y + activatorEvent.clientY - activeNodeRect.top - LIST_GRIP.y,
+  }
+}
+
+const LIST_MODIFIERS: Modifier[] = [holdByCorner]
+const NO_MODIFIERS: Modifier[] = []
+
+interface DragPosition {
+  readonly active: Active
+  readonly delta: { readonly x: number; readonly y: number }
+  readonly activatorEvent: Event
+}
+
+/**
+ * The top of the dragged card on screen: under the pointer for a row from
+ * the list (see {@link holdByCorner}), else the moved block's own top.
+ */
+function cardTop(source: DragSource, position: DragPosition): number | null {
+  const { activatorEvent, delta } = position
+  if (source === 'list' && activatorEvent instanceof PointerEvent) {
+    return activatorEvent.clientY + delta.y - LIST_GRIP.y
+  }
+  return position.active.rect.current.translated?.top ?? null
+}
+
 /**
  * How many of the list's top-level rows, other than the dragged one, sit
  * above `pointerY`: the index a drop there takes.
@@ -128,6 +179,8 @@ export function usePlannerDrag(
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
   const columnsRef = useRef(new Map<string, HTMLElement>())
   const [active, setActive] = useState<PlannerTask | null>(null)
+  const [activeSource, setActiveSource] = useState<DragSource | null>(null)
+  const [cardWidth, setCardWidth] = useState(0)
   const [preview, setPreview] = useState<TaskSchedule | null>(null)
   const [listPreview, setListPreview] = useState<ListDropPreview | null>(null)
 
@@ -140,7 +193,13 @@ export function usePlannerDrag(
   }, [])
 
   const resolveDrop = useCallback(
-    (item: PlannerTask, dragged: Active, over: Over | null): PlannerDrop | null => {
+    (
+      item: PlannerTask,
+      source: DragSource,
+      position: DragPosition,
+      over: Over | null,
+    ): PlannerDrop | null => {
+      const dragged = position.active
       const target = dropTargetSchema.safeParse(over?.data.current)
       if (!target.success) {
         return null
@@ -159,8 +218,8 @@ export function usePlannerDrag(
         return { kind: 'schedule', schedule: { date, time: null } }
       }
       const column = columnsRef.current.get(date)
-      const top = dragged.rect.current.translated?.top
-      if (column === undefined || top === undefined) {
+      const top = cardTop(source, position)
+      if (column === undefined || top === null) {
         return null
       }
       const offset = top - column.getBoundingClientRect().top
@@ -172,12 +231,16 @@ export function usePlannerDrag(
 
   const reset = useCallback(() => {
     setActive(null)
+    setActiveSource(null)
     setPreview(null)
     setListPreview(null)
   }, [])
 
   const updatePreview = (event: DragMoveEvent | DragOverEvent): void => {
-    const drop = active === null ? null : resolveDrop(active, event.active, event.over)
+    const drop =
+      active === null || activeSource === null
+        ? null
+        : resolveDrop(active, activeSource, event, event.over)
     const next = drop?.kind === 'schedule' ? drop.schedule : null
     setPreview((current) => (isSameSchedule(current, next) ? current : next))
     const nextList = drop?.kind === 'group' ? { groupId: drop.groupId, index: drop.index } : null
@@ -189,19 +252,28 @@ export function usePlannerDrag(
     autoScroll: AUTO_SCROLL,
     collisionDetection: preferSmallTargets,
     active,
+    activeSource,
+    cardWidth,
+    overlayModifiers: activeSource === 'list' ? LIST_MODIFIERS : NO_MODIFIERS,
     preview,
     listPreview,
     registerColumn,
     onDragStart: (event) => {
       const parsed = parseDragId(event.active.id)
       setActive(parsed === null ? null : (findTask(parsed.taskKey) ?? null))
+      setActiveSource(parsed?.source ?? null)
+      const column = columnsRef.current.values().next().value
+      setCardWidth(column === undefined ? 0 : column.getBoundingClientRect().width - 4)
     },
     onDragMove: updatePreview,
     // `over` changes after the move that caused it, so follow both events.
     onDragOver: updatePreview,
     onDragEnd: (event) => {
       const parsed = parseDragId(event.active.id)
-      const drop = active === null ? null : resolveDrop(active, event.active, event.over)
+      const drop =
+        active === null || parsed === null
+          ? null
+          : resolveDrop(active, parsed.source, event, event.over)
       if (active !== null && parsed !== null && drop !== null) {
         onDrop(active, parsed.source, drop)
       }

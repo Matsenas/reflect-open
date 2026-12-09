@@ -40,6 +40,7 @@ export const eventSchema = z.object({
   iCalUID: z.string().optional(),
   status: z.string().optional(),
   summary: z.string().optional(),
+  location: z.string().optional(),
   eventType: z.string().optional(),
   start: eventTimeSchema.optional(),
   end: eventTimeSchema.optional(),
@@ -68,11 +69,11 @@ export type GoogleApiEvent = z.infer<typeof eventSchema>
 
 /**
  * The `fields` filter for one event: only what {@link eventSchema} reads, so
- * the week's descriptions, locations and attendee lists never leave Google.
+ * the week's descriptions and attendee lists never leave Google.
  * The details of an event are fetched only when the user opens it.
  */
 export const EVENT_ITEM_FIELDS =
-  'id,iCalUID,status,summary,eventType,start,end,attendees(self,responseStatus),organizer(self),guestsCanModify,recurringEventId,extendedProperties(private)'
+  'id,iCalUID,status,summary,location,eventType,start,end,attendees(self,responseStatus),organizer(self),guestsCanModify,recurringEventId,extendedProperties(private)'
 
 /**
  * The `fields` filter for a page of events.
@@ -107,6 +108,8 @@ export interface GoogleCalendarEvent {
   readonly id: string
   /** The calendar and event ids Google knows this occurrence by. */
   readonly calendarId: string
+  /** The connected account the event was read through, which writes it. */
+  readonly account: string
   readonly eventId: string
   readonly title: string
   /** Epoch milliseconds; an all-day event spans local midnights. */
@@ -124,6 +127,8 @@ export interface GoogleCalendarEvent {
   readonly seriesId: string | null
   /** Whether the user ticked the event done in Reflect. */
   readonly done: boolean
+  /** Where it takes place, as typed in Google Calendar; null when unset. */
+  readonly location: string | null
 }
 
 /**
@@ -131,9 +136,15 @@ export interface GoogleCalendarEvent {
  * the planner matches what the user already sees there. An account with none
  * ticked falls back to its primary calendar.
  */
-export function visibleCalendars(entries: readonly CalendarListEntry[]): GoogleCalendar[] {
+export function visibleCalendars(
+  entries: readonly CalendarListEntry[],
+  { fallBackToPrimary = true }: { readonly fallBackToPrimary?: boolean } = {},
+): GoogleCalendar[] {
   const shown = entries.filter((entry) => entry.selected === true && entry.hidden !== true)
-  const chosen = shown.length > 0 ? shown : entries.filter((entry) => entry.primary === true)
+  const chosen =
+    shown.length > 0 || !fallBackToPrimary
+      ? shown
+      : entries.filter((entry) => entry.primary === true)
   return chosen.map((entry) => ({
     id: entry.id,
     title: entry.summaryOverride ?? entry.summary ?? entry.id,
@@ -207,12 +218,15 @@ export function toGoogleCalendarEvent(
     // is the same on each, so it collapses them in `mergeCalendarEvents`.
     id: `${event.iCalUID ?? `${calendar.id}:${event.id}`}:${interval.startsAt}`,
     calendarId: calendar.id,
+    // Set by the service, which knows which account read it.
+    account: '',
     eventId: event.id,
     title: title === '' ? '(No title)' : title,
     color: calendar.color,
     editable: isEditable(event, calendar),
     seriesId: event.recurringEventId ?? null,
     done: event.extendedProperties?.private?.[DONE_PROPERTY] === 'true',
+    location: event.location?.trim() || null,
     ...interval,
   }
 }

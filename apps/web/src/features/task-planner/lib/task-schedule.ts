@@ -26,7 +26,7 @@ export const MINUTES_PER_DAY = 1440
 /**
  * The block length of a task dropped on the grid, or typed without an end time.
  */
-export const DEFAULT_DURATION_MINUTES = 30
+export const DEFAULT_DURATION_MINUTES = 60
 
 const WIKI_LINK_RE = /\[\[([^[\]|]+)(?:\|[^[\]]*)?\]\]/g
 const TIME_RE = /^[ \t]*(\d{1,2}):(\d{2})(?:[ \t]*[-–][ \t]*(\d{1,2}):(\d{2}))?(?![\d:])/

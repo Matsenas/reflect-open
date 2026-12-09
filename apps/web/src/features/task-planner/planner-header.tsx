@@ -42,38 +42,40 @@ export function PlannerHeader({
       <h1 className="min-w-0 flex-1 truncate pl-2.5 text-sm font-medium text-text">
         {weekTitle(weekStart, weekEnd)}
       </h1>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        onClick={onToday}
-        title="Go to this week (T)"
-        className="window-drag-control text-text-muted"
-      >
-        Today
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Previous week"
-        title="Previous week (←)"
-        onClick={onPrevious}
-        className="window-drag-control text-text-muted"
-      >
-        <ChevronLeft aria-hidden className="size-4" />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Next week"
-        title="Next week (→)"
-        onClick={onNext}
-        className="window-drag-control text-text-muted"
-      >
-        <ChevronRight aria-hidden className="size-4" />
-      </Button>
+      <div className="flex items-center gap-0.5">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Previous week"
+          title="Previous week (←)"
+          onClick={onPrevious}
+          className="window-drag-control text-text-muted"
+        >
+          <ChevronLeft aria-hidden className="size-4" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={onToday}
+          title="Go to this week (T)"
+          className="window-drag-control text-text-muted"
+        >
+          Today
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Next week"
+          title="Next week (→)"
+          onClick={onNext}
+          className="window-drag-control text-text-muted"
+        >
+          <ChevronRight aria-hidden className="size-4" />
+        </Button>
+      </div>
       <GoogleCalendarButton />
     </header>
   )

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { addSubtask, readTaskNotes, setTaskNotes, type TaskLine } from './task-children.ts'
+import {
+  addSubtask,
+  insertChildLines,
+  readTaskNotes,
+  removeTaskBlock,
+  setTaskNotes,
+  taskChildLines,
+  type TaskLine,
+} from './task-children.ts'
 
 const NOTE = [
   '# Tue',
@@ -78,5 +86,24 @@ describe('addSubtask', () => {
 
   it('leaves the note alone when the task is gone', () => {
     expect(addSubtask(NOTE, { ...plain, checked: true }, 'Nope')).toBe(NOTE)
+  })
+})
+
+describe('moving a task block', () => {
+  const source = ['- Project', '  - [ ] Ship it', '    - note', '    - [ ] sub', '- After'].join(
+    '\n',
+  )
+  const ship: TaskLine = { markdown: 'Ship it', checked: false, occurrence: 0 }
+
+  it('reads the lines under a task without its indentation, and removes the block', () => {
+    expect(taskChildLines(source, ship)).toEqual(['  - note', '  - [ ] sub'])
+    expect(removeTaskBlock(source, ship)).toBe('- Project\n- After')
+  })
+
+  it('puts the lines under the last copy of the added task', () => {
+    const daily = '- [ ] Ship it\n- [ ] Other\n- [ ] Ship it'
+    expect(insertChildLines(daily, 'Ship it', ['  - note'])).toBe(
+      '- [ ] Ship it\n- [ ] Other\n- [ ] Ship it\n  - note',
+    )
   })
 })

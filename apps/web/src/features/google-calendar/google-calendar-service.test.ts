@@ -8,6 +8,7 @@ import {
   createTestSecretStoreService,
 } from '@reflect/core/testing'
 import {
+  calendarVisibilityKey,
   createGoogleCalendarService,
   GOOGLE_CALENDAR_AUTH_SECRET,
   GOOGLE_CALENDAR_CLIENT_SECRET,
@@ -48,6 +49,20 @@ function connectedSecrets(overrides: Record<string, unknown> = {}): Record<strin
   return {
     [GOOGLE_CALENDAR_CLIENT_SECRET]: JSON.stringify(CLIENT),
     [GOOGLE_CALENDAR_AUTH_SECRET]: storedAuth(overrides),
+  }
+}
+
+function twoAccountSecrets(): Record<string, string> {
+  const work = {
+    accessToken: 'access-work',
+    refreshToken: 'refresh-work',
+    expiresAt: NOW + 3_600_000,
+    email: 'work@example.com',
+    scope: GOOGLE_CALENDAR_SCOPES,
+  }
+  return {
+    [GOOGLE_CALENDAR_CLIENT_SECRET]: JSON.stringify(CLIENT),
+    [GOOGLE_CALENDAR_AUTH_SECRET]: `[${storedAuth()},${JSON.stringify(work)}]`,
   }
 }
 
@@ -106,6 +121,7 @@ describe('connect', () => {
     expect(service.getState()).toEqual({
       status: 'connected',
       email: 'me@example.com',
+      accounts: [{ id: 'me@example.com', canWrite: true }],
       hasClient: true,
       canWrite: true,
     })
@@ -117,13 +133,15 @@ describe('connect', () => {
     expect(exchange.get('code')).toBe('code-1')
     expect(exchange.get('redirect_uri')).toBe('http://127.0.0.1:51234')
     expect(exchange.get('code_verifier')).not.toBeNull()
-    expect(JSON.parse(keychain.snapshot()[GOOGLE_CALENDAR_AUTH_SECRET] ?? '')).toEqual({
-      accessToken: 'access-1',
-      refreshToken: 'refresh-1',
-      expiresAt: NOW + 3_600_000,
-      email: 'me@example.com',
-      scope: GOOGLE_CALENDAR_SCOPES,
-    })
+    expect(JSON.parse(keychain.snapshot()[GOOGLE_CALENDAR_AUTH_SECRET] ?? '')).toEqual([
+      {
+        accessToken: 'access-1',
+        refreshToken: 'refresh-1',
+        expiresAt: NOW + 3_600_000,
+        email: 'me@example.com',
+        scope: GOOGLE_CALENDAR_SCOPES,
+      },
+    ])
     expect(JSON.parse(keychain.snapshot()[GOOGLE_CALENDAR_CLIENT_SECRET] ?? '')).toEqual(CLIENT)
   })
 
@@ -258,11 +276,9 @@ describe('listEvents', () => {
     const refreshes = http.requests().filter((request) => request.url === GOOGLE_TOKEN_URL)
     expect(refreshes).toHaveLength(1)
     expect(new URLSearchParams(refreshes[0]?.body ?? '').get('refresh_token')).toBe('refresh-1')
-    expect(JSON.parse(keychain.snapshot()[GOOGLE_CALENDAR_AUTH_SECRET] ?? '')).toMatchObject({
-      accessToken: 'access-2',
-      refreshToken: 'refresh-1',
-      expiresAt: NOW + 3_600_000,
-    })
+    expect(JSON.parse(keychain.snapshot()[GOOGLE_CALENDAR_AUTH_SECRET] ?? '')).toMatchObject([
+      { accessToken: 'access-2', refreshToken: 'refresh-1', expiresAt: NOW + 3_600_000 },
+    ])
   })
 
   it('disconnects when Google no longer honours the refresh token', async () => {
@@ -277,6 +293,7 @@ describe('listEvents', () => {
     expect(service.getState()).toEqual({
       status: 'disconnected',
       email: null,
+      accounts: [],
       hasClient: true,
       canWrite: false,
     })
@@ -286,6 +303,56 @@ describe('listEvents', () => {
   it('rejects while not connected', async () => {
     const { service } = createHarness()
     await expect(service.listEvents(range)).rejects.toThrow('not connected')
+  })
+
+  it('reads every account with its own token and follows the chosen calendars', async () => {
+    const { service, http } = createHarness({ secrets: twoAccountSecrets() })
+    http.on(
+      'GET',
+      (url) => url.startsWith(`${API}/users/me/calendarList`),
+      (request) => {
+        const work = request.headers.get('Authorization') === 'Bearer access-work'
+        return Response.json({
+          items: work
+            ? [{ id: 'work@example.com', summary: 'Work', selected: true }]
+            : [
+                { id: 'me@example.com', summary: 'Mine', selected: true },
+                { id: 'hols', summary: 'Holidays', selected: false },
+              ],
+        })
+      },
+    )
+    http.on(
+      'GET',
+      (url) => url.includes('/events?'),
+      (request) => {
+        const calendar = decodeURIComponent(new URL(request.url).pathname.split('/')[4] ?? '')
+        return Response.json({
+          items: [
+            {
+              id: `on-${calendar}`,
+              summary: calendar,
+              start: { dateTime: '2026-11-17T12:00:00Z' },
+              end: { dateTime: '2026-11-17T13:00:00Z' },
+            },
+          ],
+        })
+      },
+    )
+
+    const events = await service.listEvents(range, {
+      [calendarVisibilityKey('me@example.com', 'me@example.com')]: false,
+      [calendarVisibilityKey('me@example.com', 'hols')]: true,
+    })
+
+    expect(events.map((event) => [event.title, event.account])).toEqual([
+      ['hols', 'me@example.com'],
+      ['work@example.com', 'work@example.com'],
+    ])
+    expect(service.getState().accounts).toEqual([
+      { id: 'me@example.com', canWrite: true },
+      { id: 'work@example.com', canWrite: true },
+    ])
   })
 })
 
@@ -302,6 +369,8 @@ describe('writes', () => {
     editable: true,
     seriesId: null,
     done: false,
+    location: null,
+    account: 'me@example.com',
   }
   const span = {
     start: Date.parse('2026-11-17T13:00:00Z'),
@@ -383,6 +452,24 @@ describe('writes', () => {
 })
 
 describe('disconnect', () => {
+  it('signs out one account and keeps the others', async () => {
+    const { service, http, keychain } = createHarness({ secrets: twoAccountSecrets() })
+    http.on('POST', GOOGLE_REVOKE_URL, { status: 200 })
+
+    await service.disconnect('me@example.com')
+
+    expect(service.getState()).toMatchObject({
+      status: 'connected',
+      email: 'work@example.com',
+      accounts: [{ id: 'work@example.com', canWrite: true }],
+    })
+    expect(JSON.parse(keychain.snapshot()[GOOGLE_CALENDAR_AUTH_SECRET] ?? '')).toMatchObject([
+      { email: 'work@example.com' },
+    ])
+    const revoke = http.requests().find((request) => request.url === GOOGLE_REVOKE_URL)
+    expect(new URLSearchParams(revoke?.body ?? '').get('token')).toBe('refresh-1')
+  })
+
   it('revokes the token and keeps the OAuth client for the next sign-in', async () => {
     const { service, http, keychain } = createHarness({ secrets: connectedSecrets() })
     http.on('POST', GOOGLE_REVOKE_URL, { status: 200 })
@@ -394,6 +481,7 @@ describe('disconnect', () => {
     expect(service.getState()).toEqual({
       status: 'disconnected',
       email: null,
+      accounts: [],
       hasClient: true,
       canWrite: false,
     })
@@ -411,6 +499,7 @@ describe('disconnect', () => {
     expect(service.getState()).toEqual({
       status: 'disconnected',
       email: null,
+      accounts: [],
       hasClient: false,
       canWrite: false,
     })

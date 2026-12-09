@@ -172,6 +172,7 @@ export function DayColumn({
           }}
           selected={selectedKey === block.id}
           done={block.event.done}
+          location={block.event.location}
           onSelect={(element) => {
             select({
               key: block.id,

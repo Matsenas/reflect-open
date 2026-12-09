@@ -63,7 +63,7 @@ describe('buildPlannerTasks', () => {
   it('reads the duration from the time block, the token, or the default', () => {
     expect(only('A [[2026-11-18]] 09:00-10:30').duration).toBe(90)
     expect(only('A (45m)').duration).toBe(45)
-    expect(only('A').duration).toBe(30)
+    expect(only('A').duration).toBe(60)
   })
 })
 
@@ -78,15 +78,18 @@ describe('placeTask', () => {
   it('keeps a non-default length when a block leaves the grid', () => {
     const item = only('Deep work [[2026-11-18]] 09:00-10:30')
     expect(placeTask(item, { schedule: null })).toBe('Deep work (1h30m)')
-    expect(placeTask(only('Quick [[2026-11-18]] 09:00-09:30'), { schedule: null })).toBe('Quick')
+    expect(placeTask(only('Quick [[2026-11-18]] 09:00-10:00'), { schedule: null })).toBe('Quick')
+    expect(placeTask(only('Short [[2026-11-18]] 09:00-09:30'), { schedule: null })).toBe(
+      'Short (30m)',
+    )
   })
 
   it('resizes a timed block and stores the length of an untimed task', () => {
     expect(placeTask(only('A [[2026-11-18]] 09:00-09:30'), { duration: 60 })).toBe(
       'A [[2026-11-18]] 09:00-10:00',
     )
-    expect(placeTask(only('A'), { duration: 60 })).toBe('A (1h)')
-    expect(placeTask(only('A (1h)'), { duration: 30 })).toBe('A')
+    expect(placeTask(only('A'), { duration: 30 })).toBe('A (30m)')
+    expect(placeTask(only('A (30m)'), { duration: 60 })).toBe('A')
   })
 
   it('sets the repeat rule and the group', () => {
@@ -102,5 +105,20 @@ describe('retitleTask', () => {
 
   it('lets a typed tag change the group', () => {
     expect(retitleTask(only('Gym #Health (45m)'), 'Gym #sport')).toBe('Gym #sport (45m)')
+  })
+})
+
+describe('daily-note tasks', () => {
+  it('puts a daily note’s task on that day without writing the date', () => {
+    const item = only('Call mom #family')
+    expect(item.schedule).toEqual({ date: '2026-11-17', time: null })
+    expect(item.implied).toBe(true)
+    expect(placeTask(item, { groupTag: 'home' })).toBe('Call mom #home')
+  })
+
+  it('lets a written date win over the daily note', () => {
+    const item = only('Call mom [[2026-11-20]] 09:00-09:30')
+    expect(item.schedule).toEqual({ date: '2026-11-20', time: { start: 540, end: 570 } })
+    expect(item.implied).toBe(false)
   })
 })

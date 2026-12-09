@@ -83,7 +83,7 @@ export function CalendarTaskBlock({
         PLANNER_CARD_CLASS_NAME,
         'absolute touch-none overflow-hidden py-0.5 pr-1.5 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
         item.task.checked ? 'cursor-default' : 'cursor-grab',
-        lane.depth > 0 && 'outline-1 outline-surface',
+        lane.layer > 0 && 'outline-1 outline-surface',
         isDragging && 'opacity-40',
         resized !== null && 'shadow-md',
       )}

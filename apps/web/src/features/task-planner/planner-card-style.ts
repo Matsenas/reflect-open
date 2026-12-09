@@ -26,11 +26,12 @@ const CARD_SELECTED_CLASS_NAME =
 
 /**
  * The shared look of a card on the calendar, a task in its group's colour or
- * a Google event in its calendar's: the coloured fill, the leading bar, and
+ * a Google event in its calendar's: the coloured fill, the leading bar, muted
+ * details (the time) as bright as secondary text so they read on the fill, and
  * the light fill while selected. Pair with {@link groupColorStyle} or
  * {@link barColorStyle}.
  */
-export const PLANNER_CARD_CLASS_NAME = `relative rounded-md text-text ${CARD_FILL_CLASS_NAME} ${CARD_SELECTED_CLASS_NAME} ${CARD_BAR_CLASS_NAME}`
+export const PLANNER_CARD_CLASS_NAME = `relative rounded-md text-text [--text-muted:var(--text-secondary)] ${CARD_FILL_CLASS_NAME} ${CARD_SELECTED_CLASS_NAME} ${CARD_BAR_CLASS_NAME}`
 
 /**
  * The inline style that hands a group's colour to its cards and dots.

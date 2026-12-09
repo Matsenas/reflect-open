@@ -2,7 +2,15 @@ import { useMemo } from 'react'
 import { AppError, errorMessage, todaysDailyTarget, type OpenTask } from '@reflect/core'
 import { useAppServices, useCoreServices } from '@/services/services-provider.tsx'
 import { placeTask, retitleTask, type PlannerTask, type TaskPlacement } from './lib/planner-task.ts'
-import { addSubtask, readTaskNotes, setTaskNotes, type TaskLine } from './lib/task-children.ts'
+import {
+  addSubtask,
+  insertChildLines,
+  readTaskNotes,
+  removeTaskBlock,
+  setTaskNotes,
+  taskChildLines,
+  type TaskLine,
+} from './lib/task-children.ts'
 import { setTaskGroupTag } from './lib/task-group.ts'
 import { nextOccurrence } from './lib/task-meta.ts'
 import { MINUTES_PER_DAY } from './lib/task-schedule.ts'
@@ -18,6 +26,8 @@ import { SNAP_MINUTES } from './lib/week-layout.ts'
 export interface PlannerActions {
   /**
    * Change a task's schedule, group, duration and/or repeat in one write.
+   * Putting a task on a day moves it into that day's daily note, with its
+   * subtodos and notes; a task from another note gets a link back to it.
    */
   readonly place: (item: PlannerTask, placement: TaskPlacement) => void
   /**
@@ -47,6 +57,18 @@ export interface PlannerActions {
   readonly copyTitle: (item: PlannerTask) => void
 }
 
+/**
+ * The task's Markdown with a link to `noteTitle` at the end, unless it links
+ * there already.
+ */
+export function withOriginLink(markdown: string, noteTitle: string): string {
+  const title = noteTitle.trim()
+  if (title === '' || markdown.includes(`[[${title}]]`) || markdown.includes(`[[${title}|`)) {
+    return markdown
+  }
+  return `${markdown.trimEnd()} [[${title}]]`
+}
+
 function lineOf(item: PlannerTask): TaskLine {
   return { markdown: item.task.markdown, checked: item.task.checked, occurrence: item.occurrence }
 }
@@ -73,8 +95,8 @@ export function usePlannerActions(today: string): PlannerActions {
         void write(item.task, markdown)
       }
     }
-    const editSource = async (
-      item: PlannerTask,
+    const editNote = async (
+      notePath: string,
       transform: (source: string) => string,
     ): Promise<void> => {
       const { session } = graphSession.get()
@@ -83,16 +105,56 @@ export function usePlannerActions(today: string): PlannerActions {
       }
       // The index holds the edit when the commit resolves, and the task rows
       // follow the index, so the new subtodo or note shows without a refresh.
-      await noteDocuments.commitSourceEdit(item.task.notePath, transform, {
+      await noteDocuments.commitSourceEdit(notePath, transform, {
         generation: session.generation,
       })
+    }
+    const editSource = (item: PlannerTask, transform: (source: string) => string) => {
+      return editNote(item.task.notePath, transform)
+    }
+    // Add the task to the daily note of `date` as `markdown`, carry the lines
+    // under it along, then take it out of its old note.
+    const moveToDaily = async (
+      item: PlannerTask,
+      date: string,
+      markdown: string,
+    ): Promise<void> => {
+      const children = taskChildLines(
+        await noteDocuments.readSource(item.task.notePath),
+        lineOf(item),
+      )
+      const added = commands.add(todaysDailyTarget(date))
+      await write(added, markdown)
+      if (children.length === 0) {
+        await commands.remove([item.task])
+        return
+      }
+      await editNote(added.notePath, (source) => insertChildLines(source, markdown, children))
+      await editSource(item, (source) => removeTaskBlock(source, lineOf(item)))
+    }
+    const place = (item: PlannerTask, placement: TaskPlacement): void => {
+      const schedule = placement.schedule
+      if (schedule === undefined || schedule === null || item.task.dailyDate === schedule.date) {
+        // In its own day's daily note an all-day task needs no date written.
+        const own = schedule !== undefined && schedule !== null && schedule.time === null
+        edit(item, placeTask(item, own ? { ...placement, schedule: null } : placement))
+        return
+      }
+      let markdown = placeTask(item, {
+        ...placement,
+        schedule: schedule.time === null ? null : schedule,
+      })
+      if (item.task.dailyDate === null) {
+        markdown = withOriginLink(markdown, item.task.noteTitle)
+      }
+      run('Moving task', () => moveToDaily(item, schedule.date, markdown))
     }
     const copyAfter = (item: PlannerTask, markdown: string): Promise<void> => {
       return write(commands.continueAfter(item.task), markdown)
     }
 
     return {
-      place: (item, placement) => edit(item, placeTask(item, placement)),
+      place,
       toggle: (item) => {
         const { task, repeat, schedule } = item
         if (!task.checked && repeat !== null) {
@@ -120,7 +182,7 @@ export function usePlannerActions(today: string): PlannerActions {
         const snapped = Math.floor(minutes / SNAP_MINUTES) * SNAP_MINUTES
         const start = Math.min(snapped, MINUTES_PER_DAY - item.duration)
         const time = { start, end: start + item.duration }
-        edit(item, placeTask(item, { schedule: { date: today, time } }))
+        place(item, { schedule: { date: today, time } })
       },
       addSubtask: (item, text) => {
         if (text.trim() !== '') {

@@ -17,6 +17,7 @@ import {
 } from './google-calendar-service.ts'
 import type { GoogleCalendarEvent } from './lib/google-events.ts'
 import { createTauriOAuthLoopback } from '@/services/tauri-oauth-loopback.ts'
+import { useCalendarVisibility } from './use-calendar-visibility.ts'
 
 const voidSchema = z.null()
 
@@ -111,8 +112,10 @@ function mergeWeeks(
  */
 export function useGoogleEvents(days: readonly string[]): GoogleEventsResult {
   const service = useGoogleCalendarService()
-  const { status, email } = useGoogleCalendarState()
+  const { status, accounts } = useGoogleCalendarState()
+  const { visibility } = useCalendarVisibility()
   const enabled = status === 'connected'
+  const accountIds = useMemo(() => accounts.map((account) => account.id).join(' '), [accounts])
   const weeks = useMemo(() => {
     const chunks: Array<{ first: string; last: string }> = []
     for (let index = 0; index < days.length; index += 7) {
@@ -126,8 +129,13 @@ export function useGoogleEvents(days: readonly string[]): GoogleEventsResult {
   }, [days])
   const merged = useQueries({
     queries: weeks.map(({ first, last }) => ({
-      queryKey: [...GOOGLE_EVENTS_QUERY_KEY, email, first, last],
-      queryFn: () => service.listEvents({ start: dayRange(first).start, end: dayRange(last).end }),
+      queryKey: [...GOOGLE_EVENTS_QUERY_KEY, accountIds, visibility, first, last],
+      queryFn: () => {
+        return service.listEvents(
+          { start: dayRange(first).start, end: dayRange(last).end },
+          visibility,
+        )
+      },
       enabled,
       staleTime: 60_000,
       refetchInterval: REFRESH_INTERVAL_MS,

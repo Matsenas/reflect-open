@@ -31,11 +31,12 @@ export interface GoogleEventActions {
    */
   readonly remove: (event: GoogleCalendarEvent) => void
   /**
-   * Run planned Calendar API calls. `optimistic` edits the shown events at
+   * Run planned Calendar API calls through `account`. `optimistic` edits the shown events at
    * once; Google's answer then replaces them. Resolves whether it worked; a
    * refusal is shown as `failure` with Google's reason.
    */
   readonly apply: (
+    account: string,
     operations: readonly EventOperation[],
     failure: string,
     optimistic?: (events: readonly GoogleCalendarEvent[]) => readonly GoogleCalendarEvent[],
@@ -105,6 +106,8 @@ function createActions(
         editable: false,
         seriesId: null,
         done: false,
+        location: null,
+        account: '',
       }
       editCachedEvents(queryClient, (events) => [...events, placeholder])
       void runWrite(queryClient, 'Couldn’t create the event', () => {
@@ -115,11 +118,13 @@ function createActions(
       editCachedEvents(queryClient, (events) => events.filter((cached) => cached.id !== event.id))
       void runWrite(queryClient, 'Couldn’t delete the event', () => service.deleteEvent(event))
     },
-    apply: (operations, failure, optimistic) => {
+    apply: (account, operations, failure, optimistic) => {
       if (optimistic !== undefined) {
         editCachedEvents(queryClient, optimistic)
       }
-      return runWrite(queryClient, failure, () => service.applyEventOperations(operations))
+      return runWrite(queryClient, failure, () => {
+        return service.applyEventOperations(account, operations)
+      })
     },
   }
 }

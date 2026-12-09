@@ -73,26 +73,33 @@ export interface DayBlock extends TimeRange {
 }
 
 /**
- * Where an item sits horizontally, as fractions of its day column's width,
- * and how many overlapping items it is drawn over.
+ * Where an item sits horizontally, as fractions of its day column's width;
+ * its indent `level`; and its `layer`, higher drawn over lower.
  */
 export interface BlockLane {
   readonly left: number
   readonly width: number
-  readonly depth: number
+  readonly level: number
+  readonly layer: number
 }
 
-/** The whole column, under nothing. */
-export const FULL_LANE: BlockLane = { left: 0, width: 1, depth: 0 }
+/** The whole column, under everything. */
+export const FULL_LANE: BlockLane = { left: 0, width: 1, level: 0, layer: 0 }
 
 /** The furthest a block is indented, so a deep overlap stays readable. */
 const MAX_INDENT = 0.75
 
+function indentOf(level: number): number {
+  return Math.min(1 - 0.5 ** level, MAX_INDENT)
+}
+
 /**
  * Lay out overlapping blocks the way calendar apps do. The block that starts
- * first keeps the full width; a block that starts while it is still running
- * is indented to the column's right half and drawn over it, and one that
- * starts inside that is indented again. Blocks that start at the same
+ * first takes the full width. A block that starts while it runs is indented
+ * to the right half and drawn over it; one that starts inside both is
+ * indented again. A block takes the least indent no running block holds, so
+ * one that starts after the full-width block ended spans the whole width
+ * again, drawn over everything still running. Blocks that start at the same
  * minute share their space side by side, so two blocks that overlap
  * completely split it 50-50.
  */
@@ -100,8 +107,6 @@ export function layoutDayBlocks(blocks: readonly DayBlock[]): Map<string, BlockL
   const sorted = [...blocks].sort((left, right) => {
     return left.start - right.start || right.end - left.end || (left.id < right.id ? -1 : 1)
   })
-  const lanes = new Map<string, BlockLane>()
-  const placed: { end: number; depth: number }[] = []
   const groups: DayBlock[][] = []
   for (const block of sorted) {
     const last = groups.at(-1)
@@ -111,16 +116,22 @@ export function layoutDayBlocks(blocks: readonly DayBlock[]): Map<string, BlockL
       groups.push([block])
     }
   }
+  const lanes = new Map<string, BlockLane>()
+  const placed: { end: number; level: number; layer: number }[] = []
   for (const group of groups) {
     const start = group[0]?.start ?? 0
-    const depth = placed.reduce((deepest, block) => {
-      return block.end > start ? Math.max(deepest, block.depth + 1) : deepest
-    }, 0)
-    const left = Math.min(1 - 0.5 ** depth, MAX_INDENT)
+    const running = placed.filter((block) => block.end > start)
+    const taken = new Set(running.map((block) => block.level))
+    let level = 0
+    while (taken.has(level)) {
+      level += 1
+    }
+    const layer = running.reduce((top, block) => Math.max(top, block.layer + 1), 0)
+    const left = indentOf(level)
     const width = (1 - left) / group.length
     for (const [position, block] of group.entries()) {
-      lanes.set(block.id, { left: left + position * width, width, depth })
-      placed.push({ end: block.end, depth })
+      lanes.set(block.id, { left: left + position * width, width, level, layer })
+      placed.push({ end: block.end, level, layer })
     }
   }
   return lanes
@@ -128,7 +139,7 @@ export function layoutDayBlocks(blocks: readonly DayBlock[]): Map<string, BlockL
 
 /**
  * The inline position of a block in `lane`: a 2px gap to its neighbours,
- * and later, deeper blocks stacked over earlier ones.
+ * and later blocks stacked over the ones they start inside.
  */
 export function laneStyle(lane: BlockLane): {
   left: string
@@ -138,7 +149,7 @@ export function laneStyle(lane: BlockLane): {
   return {
     left: `calc(${lane.left * 100}% + 2px)`,
     width: `calc(${lane.width * 100}% - 4px)`,
-    zIndex: 10 + lane.depth,
+    zIndex: 10 + lane.layer,
   }
 }
 

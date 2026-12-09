@@ -30,20 +30,22 @@ beforeEach(() => {
   commands.continueAfter.mockReset().mockReturnValue(NEW_ROW)
 })
 
-function plannerTask(markdown: string): PlannerTask {
-  const [item] = buildPlannerTasks([makeOpenTask({ markdown, notePath: 'notes/plan.md' })]).values()
+function plannerTask(markdown: string, overrides: Partial<OpenTask> = {}): PlannerTask {
+  const [item] = buildPlannerTasks([
+    makeOpenTask({ markdown, notePath: 'notes/plan.md', noteTitle: 'Plan', ...overrides }),
+  ]).values()
   if (item === undefined) {
     throw new Error('no planner task')
   }
   return item
 }
 
-async function renderActions() {
+async function renderActions(source = '') {
   // Only the commands are read by the planner's writes.
   const tasks = { commands } as unknown as TaskService
-  const { result } = await renderHookInApp(() => usePlannerActions(TODAY), {
-    core: createTestCoreServices({ database: createTestDatabaseService(), tasks }),
-  })
+  const core = createTestCoreServices({ database: createTestDatabaseService(), tasks })
+  vi.spyOn(core.noteDocuments, 'readSource').mockResolvedValue(source)
+  const { result } = await renderHookInApp(() => usePlannerActions(TODAY), { core })
   return result.current
 }
 
@@ -58,19 +60,35 @@ describe('usePlannerActions', () => {
     expect(commands.commit).toHaveBeenCalledWith(NEW_ROW)
   })
 
-  it('writes a new schedule as the task’s text, and nothing when it is unchanged', async () => {
+  it('writes a time into a task that stays in its daily note, and nothing unchanged', async () => {
     const actions = await renderActions()
-    const item = plannerTask('Write report')
+    const item = plannerTask('Write report', {
+      notePath: `daily/${TODAY}.md`,
+      noteTitle: TODAY,
+      dailyDate: TODAY,
+    })
 
-    actions.place(item, { schedule: { date: TODAY, time: null } })
+    actions.place(item, { schedule: { date: TODAY, time: { start: 600, end: 660 } } })
     actions.place(item, {})
+    actions.place(item, { schedule: { date: TODAY, time: null } })
 
     expect(commands.setDraft).toHaveBeenCalledTimes(1)
-    const [task, markdown] = commands.setDraft.mock.calls[0]!
-    expect(task).toBe(item.task)
-    expect(markdown).toContain('Write report')
-    expect(markdown).not.toBe(item.task.markdown)
-    expect(commands.commit).toHaveBeenCalledWith(item.task)
+    expect(commands.setDraft).toHaveBeenCalledWith(
+      item.task,
+      `Write report [[${TODAY}]] 10:00-11:00`,
+    )
+    expect(commands.add).not.toHaveBeenCalled()
+  })
+
+  it('moves a task put on a day into that daily note, linking back to its note', async () => {
+    const actions = await renderActions('- [ ] Write report\n')
+    const item = plannerTask('Write report')
+
+    actions.place(item, { schedule: { date: '2026-12-10', time: null } })
+
+    await vi.waitFor(() => expect(commands.remove).toHaveBeenCalledWith([item.task]))
+    expect(commands.add).toHaveBeenCalledWith(todaysDailyTarget('2026-12-10'))
+    expect(commands.setDraft).toHaveBeenCalledWith(NEW_ROW, 'Write report [[Plan]]')
   })
 
   it('completes a repeating task after adding its next occurrence', async () => {

@@ -71,6 +71,8 @@ describe('toGoogleCalendarEvent', () => {
       editable: true,
       seriesId: null,
       done: false,
+      location: null,
+      account: '',
     })
   })
 
@@ -160,6 +162,8 @@ describe('mergeCalendarEvents', () => {
       color,
       seriesId: null,
       done: false,
+      location: null,
+      account: '',
     })
     const merged = mergeCalendarEvents([
       [event('late', 20, 'red'), event('shared', 10, 'red')],

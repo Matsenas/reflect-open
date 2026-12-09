@@ -61,7 +61,7 @@ import {
 import type { GoogleCalendarEvent } from './lib/google-events.ts'
 import { RecurrenceScopeDialog } from './recurrence-scope-dialog.tsx'
 import { RepeatDialog } from './repeat-dialog.tsx'
-import { useGoogleCalendarService, useGoogleCalendarState } from './use-google-calendar.ts'
+import { useGoogleCalendarService } from './use-google-calendar.ts'
 import {
   GOOGLE_EVENT_DETAILS_QUERY_KEY,
   useGoogleEventActions,
@@ -237,7 +237,8 @@ interface EditorProps {
 function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElement {
   const actions = useGoogleEventActions()
   const service = useGoogleCalendarService()
-  const { email } = useGoogleCalendarState()
+  // The account the event was read through, which organises a new guest list.
+  const email = event.account.includes('@') ? event.account : null
   const { opener } = useAppServices()
   const timeFormat = useTimeFormat()
   const [original] = useState(() => draftFromDetails(details))
@@ -254,8 +255,8 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
   const dirty = changedFields(original, draft).size > 0
   const deletable = actions.canWrite && event.editable
   const calendars = useQuery({
-    queryKey: ['google-calendar', 'writable-calendars', email],
-    queryFn: () => service.listWritableCalendars(),
+    queryKey: ['google-calendar', 'writable-calendars', event.account],
+    queryFn: () => service.listWritableCalendars(event.account),
     enabled: editable && !invited,
     staleTime: 5 * 60_000,
   })
@@ -270,6 +271,7 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
     setDialog(null)
     setSaving(true)
     const saved = await actions.apply(
+      event.account,
       planSave(details, original, draft, scope),
       'Couldn’t save the event',
     )
@@ -283,7 +285,7 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
     setDialog(null)
     const operations = planDelete(details, scope)
     onClose()
-    void actions.apply(operations, 'Couldn’t delete the event', (events) => {
+    void actions.apply(event.account, operations, 'Couldn’t delete the event', (events) => {
       return events.filter((cached) => {
         if (cached.id === event.id) {
           return false
@@ -326,9 +328,14 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
 
   const toggleDone = (): void => {
     const done = !event.done
-    void actions.apply([planDone(details, done)], 'Couldn’t update the event', (events) => {
-      return events.map((cached) => (cached.id === event.id ? { ...cached, done } : cached))
-    })
+    void actions.apply(
+      event.account,
+      [planDone(details, done)],
+      'Couldn’t update the event',
+      (events) => {
+        return events.map((cached) => (cached.id === event.id ? { ...cached, done } : cached))
+      },
+    )
   }
 
   const addGuest = (): void => {

@@ -31,6 +31,8 @@ interface GoogleEventBlockProps {
   onSelect: (block: HTMLElement) => void
   /** Whether the user ticked the event done. */
   done: boolean
+  /** Where it takes place, shown under the time when there is room. */
+  location: string | null
 }
 
 interface Press {
@@ -80,6 +82,7 @@ export function GoogleEventBlock({
   selected,
   onSelect,
   done,
+  location,
 }: GoogleEventBlockProps): ReactElement {
   const pressRef = useRef<Press | null>(null)
   const [gesture, setGesture] = useState<Gesture | null>(null)
@@ -158,7 +161,7 @@ export function GoogleEventBlock({
         PLANNER_CARD_CLASS_NAME,
         'absolute touch-none overflow-hidden py-0.5 pr-1.5 pl-3 text-xs leading-5 select-none',
         editable ? 'cursor-grab' : 'cursor-default',
-        lane.depth > 0 && !moving && 'outline-1 outline-surface',
+        lane.layer > 0 && !moving && 'outline-1 outline-surface',
         moving && 'cursor-grabbing shadow-md',
       )}
     >
@@ -167,6 +170,9 @@ export function GoogleEventBlock({
         <div className="truncate text-[11px] leading-4 tabular-nums text-text-muted">
           {formatMinutes(shown.start, timeFormat)} – {formatMinutes(shown.end, timeFormat)}
         </div>
+      ) : null}
+      {location !== null && height >= 58 ? (
+        <div className="truncate text-[11px] leading-4 text-text-muted">{location}</div>
       ) : null}
       {editable ? (
         <div

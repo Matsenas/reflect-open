@@ -27,6 +27,11 @@ export interface PlannerTask {
   readonly task: OpenTask
   readonly schedule: TaskSchedule | null
   /**
+   * Whether the schedule comes only from the task sitting in a daily note
+   * (an all-day item on that day), not from a date written in it.
+   */
+  readonly implied: boolean
+  /**
    * The task's own group, or its parent task's when it has no tag of its own.
    */
   readonly groupId: string
@@ -103,7 +108,11 @@ export function buildPlannerTasks(rows: readonly OpenTask[]): Map<string, Planne
         return isAncestorPath(candidate.task.astPath, task.astPath)
       })
       const ownGroup = getTaskGroupId(task.markdown)
-      const schedule = getTaskSchedule(task.markdown)
+      const written = getTaskSchedule(task.markdown)
+      // A task in a daily note is on that day's calendar unless it names
+      // another date.
+      const schedule =
+        written ?? (task.dailyDate === null ? null : { date: task.dailyDate, time: null })
       const lineKey = `${task.checked ? 'x' : ' '}${task.markdown}`
       const occurrence = seen.get(lineKey) ?? 0
       seen.set(lineKey, occurrence + 1)
@@ -111,6 +120,7 @@ export function buildPlannerTasks(rows: readonly OpenTask[]): Map<string, Planne
         key: task.taskId,
         task,
         schedule,
+        implied: written === null && schedule !== null,
         groupId: ownGroup === INBOX_GROUP_ID && parent !== undefined ? parent.groupId : ownGroup,
         duration: durationOfMarkdown(task.markdown, schedule),
         repeat: getTaskRepeat(task.markdown),
@@ -143,7 +153,10 @@ export interface TaskPlacement {
  */
 export function placeTask(item: PlannerTask, placement: TaskPlacement): string {
   const duration = placement.duration ?? item.duration
-  let schedule = placement.schedule === undefined ? item.schedule : placement.schedule
+  // Only a date written in the task is rewritten; a daily note's day stays
+  // implied.
+  let schedule =
+    placement.schedule === undefined ? getTaskSchedule(item.task.markdown) : placement.schedule
   if (placement.duration !== undefined && schedule !== null && schedule.time !== null) {
     const start = Math.min(schedule.time.start, MINUTES_PER_DAY - duration)
     schedule = { date: schedule.date, time: { start, end: start + duration } }

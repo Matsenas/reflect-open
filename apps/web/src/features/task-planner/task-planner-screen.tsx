@@ -15,7 +15,7 @@ import { parseQuickAdd } from './lib/quick-add.ts'
 import { INBOX_GROUP_ID, resolvePlannerGroups, type PlannerColorId } from './lib/task-group.ts'
 import { formatDuration, REPEAT_LABELS } from './lib/task-meta.ts'
 import { DEFAULT_DURATION_MINUTES, type TimeRange } from './lib/task-schedule.ts'
-import { formatMinutes } from './lib/week-layout.ts'
+import { formatMinutes, minutesToOffset } from './lib/week-layout.ts'
 import { groupColorStyle, PLANNER_CARD_CLASS_NAME } from './planner-card-style.ts'
 import {
   PlannerContext,
@@ -139,7 +139,8 @@ export function TaskPlannerScreen(): ReactElement {
     for (const item of itemsByKey.values()) {
       const shown = item.task.checked
         ? display.completed && item.task.updatedAt >= recentlyDone
-        : display.scheduled || item.schedule === null
+        : // A daily note's tasks stay listed; only a written date hides one.
+          display.scheduled || item.schedule === null || item.implied
       if (shown) {
         visible.set(item.key, item)
       }
@@ -395,11 +396,17 @@ export function TaskPlannerScreen(): ReactElement {
               onResize={onResize}
             />
           </div>
-          <DragOverlay dropAnimation={null}>
+          <DragOverlay dropAnimation={null} modifiers={drag.overlayModifiers}>
             {drag.active === null ? null : (
+              // The card the task becomes on the calendar: a day column wide
+              // and as tall as its duration.
               <div
-                style={groupColorStyle(colorOf(drag.active.groupId))}
-                className={`${PLANNER_CARD_CLASS_NAME} cursor-grabbing py-1 pr-2 pl-3.5 shadow-md`}
+                style={{
+                  ...groupColorStyle(colorOf(drag.active.groupId)),
+                  ...(drag.cardWidth > 0 ? { width: drag.cardWidth } : {}),
+                  height: Math.max(minutesToOffset(drag.active.duration) - 2, 18),
+                }}
+                className={`${PLANNER_CARD_CLASS_NAME} cursor-grabbing overflow-hidden py-0.5 pr-1.5 pl-3 shadow-md`}
               >
                 <PlannerTaskContent item={drag.active} />
               </div>

@@ -22,7 +22,7 @@ describe('getTaskSchedule', () => {
 
   it('accepts an en dash and a missing end time', () => {
     expect(getTaskSchedule('[[2026-11-17]] 9:15 – 10:00')?.time).toEqual({ start: 555, end: 600 })
-    expect(getTaskSchedule('[[2026-11-17]] 09:15')?.time).toEqual({ start: 555, end: 585 })
+    expect(getTaskSchedule('[[2026-11-17]] 09:15')?.time).toEqual({ start: 555, end: 615 })
   })
 
   it('ignores an impossible time and a time that is not next to the link', () => {

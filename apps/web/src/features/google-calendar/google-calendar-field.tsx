@@ -8,7 +8,8 @@ import { useGoogleCalendarState } from './use-google-calendar.ts'
  * glance, and the dialog that changes it.
  */
 export function GoogleCalendarField(): ReactElement {
-  const { status, email } = useGoogleCalendarState()
+  const { status, accounts } = useGoogleCalendarState()
+  const names = accounts.map((account) => account.id).join(', ')
   const connected = status === 'connected'
   return (
     <div className="flex items-center justify-between gap-4 px-4 py-3.5">
@@ -16,7 +17,7 @@ export function GoogleCalendarField(): ReactElement {
         <div className="text-sm font-medium text-text">Google Calendar</div>
         <p className="mt-0.5 text-xs text-text-muted">
           {connected
-            ? `Connected${email === null ? '' : ` as ${email}`}. Events show in the task planner.`
+            ? `Connected as ${names}. Events show in the task planner.`
             : 'Sign in with Google to show your meetings in the task planner.'}
         </p>
       </div>
