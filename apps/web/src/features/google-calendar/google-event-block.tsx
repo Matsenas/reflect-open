@@ -7,9 +7,11 @@ import {
   minutesToOffset,
   rangeAtOffset,
   resizeToOffset,
+  FULL_LANE,
+  laneStyle,
   type BlockLane,
 } from '../task-planner/lib/week-layout.ts'
-import { barColorStyle, EVENT_CARD_CLASS_NAME } from '../task-planner/planner-card-style.ts'
+import { barColorStyle, PLANNER_CARD_CLASS_NAME } from '../task-planner/planner-card-style.ts'
 
 interface GoogleEventBlockProps {
   title: string
@@ -26,7 +28,9 @@ interface GoogleEventBlockProps {
   /** Whether the block is the planner's selected item. */
   selected: boolean
   /** The block was clicked. */
-  onSelect: () => void
+  onSelect: (block: HTMLElement) => void
+  /** Whether the user ticked the event done. */
+  done: boolean
 }
 
 interface Press {
@@ -75,6 +79,7 @@ export function GoogleEventBlock({
   onChange,
   selected,
   onSelect,
+  done,
 }: GoogleEventBlockProps): ReactElement {
   const pressRef = useRef<Press | null>(null)
   const [gesture, setGesture] = useState<Gesture | null>(null)
@@ -136,27 +141,28 @@ export function GoogleEventBlock({
       onPointerMove={track}
       onPointerUp={() => finish(true)}
       onPointerCancel={() => finish(false)}
-      onClick={onSelect}
+      onClick={(click) => onSelect(click.currentTarget)}
       data-planner-selectable
-      data-selected={selected ? '' : undefined}
+      data-selected={selected ? 'true' : undefined}
       title={title}
       style={{
         top: minutesToOffset(shown.start) + 1,
         height,
         // A block being moved takes its target column's full width.
-        left: moving ? 2 : `calc(${(lane.column / lane.columns) * 100}% + 2px)`,
-        width: moving ? 'calc(100% - 4px)' : `calc(${100 / lane.columns}% - 4px)`,
+        ...laneStyle(moving ? FULL_LANE : lane),
+        ...(moving ? { zIndex: 30 } : {}),
         transform: moving ? `translateX(${gesture.shiftX}px)` : undefined,
         ...barColorStyle(color),
       }}
       className={cn(
-        EVENT_CARD_CLASS_NAME,
+        PLANNER_CARD_CLASS_NAME,
         'absolute touch-none overflow-hidden py-0.5 pr-1.5 pl-3 text-xs leading-5 select-none',
         editable ? 'cursor-grab' : 'cursor-default',
-        moving && 'z-30 cursor-grabbing shadow-md',
+        lane.depth > 0 && !moving && 'outline-1 outline-surface',
+        moving && 'cursor-grabbing shadow-md',
       )}
     >
-      <div className="truncate font-medium">{title}</div>
+      <div className={cn('truncate font-medium', done && 'line-through opacity-60')}>{title}</div>
       {height >= 40 ? (
         <div className="truncate text-[11px] leading-4 tabular-nums text-text-muted">
           {formatMinutes(shown.start, timeFormat)} – {formatMinutes(shown.end, timeFormat)}

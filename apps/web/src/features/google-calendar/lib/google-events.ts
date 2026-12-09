@@ -48,7 +48,16 @@ export const eventSchema = z.object({
     .optional(),
   organizer: z.object({ self: z.boolean().optional() }).optional(),
   guestsCanModify: z.boolean().optional(),
+  /** Set on each occurrence of a recurring event: the series' event id. */
+  recurringEventId: z.string().optional(),
+  extendedProperties: z.object({ private: z.record(z.string(), z.string()).optional() }).optional(),
 })
+
+/**
+ * The private extended property Reflect ticks an event done with. Private
+ * properties stay on the user's own copy of the event.
+ */
+export const DONE_PROPERTY = 'reflectDone'
 
 export const eventListSchema = z.object({
   items: z.array(eventSchema).default([]),
@@ -58,10 +67,12 @@ export const eventListSchema = z.object({
 export type GoogleApiEvent = z.infer<typeof eventSchema>
 
 /**
- * The `fields` filter for one event: only what {@link eventSchema} reads, so descriptions, locations and attendee lists never leave Google.
+ * The `fields` filter for one event: only what {@link eventSchema} reads, so
+ * the week's descriptions, locations and attendee lists never leave Google.
+ * The details of an event are fetched only when the user opens it.
  */
 export const EVENT_ITEM_FIELDS =
-  'id,iCalUID,status,summary,eventType,start,end,attendees(self,responseStatus),organizer(self),guestsCanModify'
+  'id,iCalUID,status,summary,eventType,start,end,attendees(self,responseStatus),organizer(self),guestsCanModify,recurringEventId,extendedProperties(private)'
 
 /**
  * The `fields` filter for a page of events.
@@ -109,6 +120,10 @@ export interface GoogleCalendarEvent {
    * account can write to and is not someone else's invitation.
    */
   readonly editable: boolean
+  /** The recurring series this is an occurrence of, or null for a one-off. */
+  readonly seriesId: string | null
+  /** Whether the user ticked the event done in Reflect. */
+  readonly done: boolean
 }
 
 /**
@@ -196,6 +211,8 @@ export function toGoogleCalendarEvent(
     title: title === '' ? '(No title)' : title,
     color: calendar.color,
     editable: isEditable(event, calendar),
+    seriesId: event.recurringEventId ?? null,
+    done: event.extendedProperties?.private?.[DONE_PROPERTY] === 'true',
     ...interval,
   }
 }

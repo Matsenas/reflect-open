@@ -31,6 +31,10 @@ import { usePlannerDisplay } from './use-planner-display.ts'
 import { usePlannerDrag, type PlannerDrop } from './use-planner-drag.ts'
 import { usePlannerGroupDefinitions, usePlannerListOrder } from './use-planner-settings.ts'
 import { WeekGrid, type WeekGridHandle } from './week-grid.tsx'
+import {
+  GoogleEventDetails,
+  type GoogleEventDetailsHandle,
+} from '../google-calendar/google-event-details.tsx'
 
 const RECENTLY_COMPLETED_MS = 7 * 24 * 60 * 60 * 1000
 const NO_CHILDREN: readonly PlannerTask[] = []
@@ -81,6 +85,13 @@ export function TaskPlannerScreen(): ReactElement {
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
   const [hoveredKey, setHoveredKey] = useState<string | null>(null)
   const [selection, setSelection] = useState<PlannerSelection | null>(null)
+  const detailsRef = useRef<GoogleEventDetailsHandle>(null)
+  // An event's details with unsaved edits or an open dialog keep it selected.
+  const select = useCallback((next: PlannerSelection | null) => {
+    if (detailsRef.current?.isLocked() !== true) {
+      setSelection(next)
+    }
+  }, [])
   const displayControl = usePlannerDisplay()
   const { display } = displayControl
 
@@ -241,7 +252,7 @@ export function TaskPlannerScreen(): ReactElement {
       describe,
       openNote,
       selectedKey: selection?.key ?? null,
-      select: setSelection,
+      select,
       listPreview: drag.listPreview,
     }),
     [
@@ -253,6 +264,7 @@ export function TaskPlannerScreen(): ReactElement {
       expandedKey,
       groups,
       openNote,
+      select,
       selection,
       today,
     ],
@@ -269,13 +281,28 @@ export function TaskPlannerScreen(): ReactElement {
       tabIndex={-1}
       aria-label="Planner"
       onPointerDown={(event) => {
-        // A press anywhere but on a calendar item clears the selection.
-        if (event.target instanceof Element && !event.target.closest('[data-planner-selectable]')) {
-          setSelection(null)
+        // A press anywhere in the planner but on a calendar item clears the
+        // selection. Presses in an event's details panel (a portal) do not.
+        const { target } = event
+        if (
+          target instanceof Element &&
+          event.currentTarget.contains(target) &&
+          !target.closest('[data-planner-selectable]')
+        ) {
+          select(null)
         }
       }}
       onKeyDown={(event) => {
         if (event.altKey || isTypingTarget(event.target)) {
+          return
+        }
+        // Keys pressed in the details panel or its menus reach here through
+        // the portal; only ⌫ (delete the event) is the planner's.
+        if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) {
+          if ((event.key === 'Backspace' || event.key === 'Delete') && selection?.event) {
+            event.preventDefault()
+            detailsRef.current?.requestDelete()
+          }
           return
         }
         const key = event.key.toLowerCase()
@@ -288,7 +315,10 @@ export function TaskPlannerScreen(): ReactElement {
           return
         }
         if (key === 'escape' && selection !== null) {
-          setSelection(null)
+          select(null)
+        } else if ((key === 'backspace' || key === 'delete') && selection?.event !== undefined) {
+          event.preventDefault()
+          detailsRef.current?.requestDelete()
         } else if ((key === 'backspace' || key === 'delete') && selection !== null) {
           event.preventDefault()
           selection.remove?.()
@@ -321,6 +351,7 @@ export function TaskPlannerScreen(): ReactElement {
       <PlannerContext value={planner}>
         <DndContext
           sensors={drag.sensors}
+          autoScroll={drag.autoScroll}
           collisionDetection={drag.collisionDetection}
           onDragStart={drag.onDragStart}
           onDragMove={drag.onDragMove}
@@ -376,6 +407,18 @@ export function TaskPlannerScreen(): ReactElement {
           </DragOverlay>
         </DndContext>
       </PlannerContext>
+      {selection?.event === undefined || selection.anchor === undefined ? null : (
+        <GoogleEventDetails
+          key={selection.key}
+          ref={detailsRef}
+          event={selection.event}
+          anchor={selection.anchor}
+          onClose={() => {
+            setSelection(null)
+            rootRef.current?.focus({ preventScroll: true })
+          }}
+        />
+      )}
     </div>
   )
 }

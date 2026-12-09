@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import type { TimeRange } from './lib/task-schedule.ts'
-import { formatMinutes, minutesToOffset, type BlockLane } from './lib/week-layout.ts'
+import { formatMinutes, minutesToOffset, laneStyle, type BlockLane } from './lib/week-layout.ts'
 
 interface CalendarEventBlockProps {
   title: string
@@ -25,8 +25,7 @@ export function CalendarEventBlock({
       style={{
         top: minutesToOffset(time.start) + 1,
         height,
-        left: `calc(${(lane.column / lane.columns) * 100}% + 2px)`,
-        width: `calc(${100 / lane.columns}% - 4px)`,
+        ...laneStyle(lane),
       }}
       className="pointer-events-none absolute overflow-hidden rounded-md border border-border-strong bg-surface-sunken px-1.5 py-0.5 text-xs leading-5 text-text-secondary"
     >

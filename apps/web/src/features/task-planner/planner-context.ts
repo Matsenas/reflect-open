@@ -1,6 +1,7 @@
 import { createContext, use } from 'react'
 import type { PlannerTask } from './lib/planner-task.ts'
 import type { PlannerColorId, PlannerGroup } from './lib/task-group.ts'
+import type { GoogleCalendarEvent } from '../google-calendar/lib/google-events.ts'
 import type { PlannerActions } from './use-planner-actions.ts'
 import type { ListDropPreview } from './use-planner-drag.ts'
 
@@ -16,6 +17,11 @@ export interface PlannerSelection {
    * Delete the item, or absent when it cannot be deleted from here.
    */
   readonly remove?: (() => void) | undefined
+  /**
+   * The Google Calendar event selected, whose details open beside `anchor`.
+   */
+  readonly event?: GoogleCalendarEvent | undefined
+  readonly anchor?: Element | undefined
 }
 
 /**

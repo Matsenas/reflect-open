@@ -8,12 +8,7 @@ import { dragId, type DropTarget } from './lib/planner-dnd.ts'
 import type { PlannerTask } from './lib/planner-task.ts'
 import type { PlannerColorId } from './lib/task-group.ts'
 import { rangeOnDay } from './lib/week-layout.ts'
-import {
-  barColorStyle,
-  EVENT_CARD_CLASS_NAME,
-  groupColorStyle,
-  PLANNER_CARD_CLASS_NAME,
-} from './planner-card-style.ts'
+import { barColorStyle, groupColorStyle, PLANNER_CARD_CLASS_NAME } from './planner-card-style.ts'
 import { usePlanner } from './planner-context.ts'
 import { PlannerTaskContent } from './planner-task-content.tsx'
 
@@ -35,7 +30,7 @@ function AllDayChip({ item, onToggle, onOpen }: AllDayChipProps): ReactElement {
       {...attributes}
       {...listeners}
       data-planner-selectable
-      data-selected={selectedKey === item.key ? '' : undefined}
+      data-selected={selectedKey === item.key ? 'true' : undefined}
       onClick={() => select({ key: item.key, remove: () => actions.remove(item) })}
       onDoubleClick={(event) => onOpen(item, event.metaKey || event.ctrlKey)}
       onKeyDown={(event) => {
@@ -119,20 +114,23 @@ export function AllDayCell({
           <div
             key={event.id}
             data-planner-selectable
-            data-selected={selectedKey === `google:${event.id}` ? '' : undefined}
-            onClick={() => {
+            data-selected={selectedKey === `google:${event.id}` ? 'true' : undefined}
+            onClick={(click) => {
               select({
                 key: `google:${event.id}`,
                 remove:
                   googleActions.canWrite && event.editable
                     ? () => googleActions.remove(event)
                     : undefined,
+                event,
+                anchor: click.currentTarget,
               })
             }}
             style={barColorStyle(event.color)}
             className={cn(
-              EVENT_CARD_CLASS_NAME,
+              PLANNER_CARD_CLASS_NAME,
               'relative cursor-default truncate pr-1.5 pl-3 text-xs leading-5 font-medium',
+              event.done && 'line-through opacity-60',
             )}
           >
             {event.title}

@@ -14,6 +14,7 @@ import type { PlannerColorId } from './lib/task-group.ts'
 import type { TimeRange } from './lib/task-schedule.ts'
 import {
   HOUR_HEIGHT,
+  FULL_LANE,
   layoutDayBlocks,
   minutesToOffset,
   newEventRangeAtOffset,
@@ -122,7 +123,6 @@ export function DayColumn({
     }
     return layoutDayBlocks(blocks)
   }, [events, googleBlocks, items])
-  const fullLane = { column: 0, columns: 1 }
 
   return (
     <div
@@ -151,7 +151,7 @@ export function DayColumn({
           key={event.id}
           title={event.title}
           time={event.time}
-          lane={lanes.get(event.id) ?? fullLane}
+          lane={lanes.get(event.id) ?? FULL_LANE}
           timeFormat={timeFormat}
         />
       ))}
@@ -160,7 +160,7 @@ export function DayColumn({
           key={block.id}
           title={block.event.title}
           time={block.time}
-          lane={lanes.get(block.id) ?? fullLane}
+          lane={lanes.get(block.id) ?? FULL_LANE}
           timeFormat={timeFormat}
           color={block.event.color}
           editable={googleActions.canWrite && block.movable}
@@ -171,13 +171,16 @@ export function DayColumn({
             })
           }}
           selected={selectedKey === block.id}
-          onSelect={() => {
+          done={block.event.done}
+          onSelect={(element) => {
             select({
               key: block.id,
               remove:
                 googleActions.canWrite && block.event.editable
                   ? () => googleActions.remove(block.event)
                   : undefined,
+              event: block.event,
+              anchor: element,
             })
           }}
         />
@@ -203,7 +206,7 @@ export function DayColumn({
             <CalendarTaskBlock
               item={item}
               time={time}
-              lane={lanes.get(item.key) ?? fullLane}
+              lane={lanes.get(item.key) ?? FULL_LANE}
               timeFormat={timeFormat}
               onToggle={onToggle}
               onOpen={onOpen}

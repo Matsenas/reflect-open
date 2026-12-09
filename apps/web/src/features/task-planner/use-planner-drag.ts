@@ -7,6 +7,7 @@ import {
   type Active,
   type CollisionDetection,
   type DragEndEvent,
+  type AutoScrollOptions,
   type DragMoveEvent,
   type DragOverEvent,
   type DragStartEvent,
@@ -36,6 +37,7 @@ export interface ListDropPreview {
 
 export interface PlannerDrag {
   readonly sensors: SensorDescriptor<SensorOptions>[]
+  readonly autoScroll: AutoScrollOptions
   readonly collisionDetection: CollisionDetection
   /**
    * The task being dragged, for the drag overlay.
@@ -77,6 +79,18 @@ function isSameSchedule(left: TaskSchedule | null, right: TaskSchedule | null): 
     left.time?.start === right.time?.start &&
     left.time?.end === right.time?.end
   )
+}
+
+/**
+ * Scroll the calendar only when the pointer is right at its edge, and gently.
+ * dnd-kit's default edge zone is a fifth of the scroller, more than a day
+ * column, so a slow drag across the calendar or in from the list next to it
+ * sent the weeks flying. Sideways, the zone now sits under the hours gutter
+ * on the left and a sliver on the right.
+ */
+const AUTO_SCROLL: AutoScrollOptions = {
+  threshold: { x: 0.04, y: 0.1 },
+  acceleration: 3,
 }
 
 /**
@@ -172,6 +186,7 @@ export function usePlannerDrag(
 
   return {
     sensors,
+    autoScroll: AUTO_SCROLL,
     collisionDetection: preferSmallTargets,
     active,
     preview,

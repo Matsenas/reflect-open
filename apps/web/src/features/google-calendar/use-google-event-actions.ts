@@ -3,6 +3,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { errorMessage } from '@reflect/core'
 import { toast } from '@/components/ui/toast.tsx'
 import type { GoogleCalendarService } from './google-calendar-service.ts'
+import type { EventOperation } from './lib/google-event-edit.ts'
 import type { GoogleCalendarEvent, TimeSpan } from './lib/google-events.ts'
 import {
   GOOGLE_EVENTS_QUERY_KEY,
@@ -29,7 +30,20 @@ export interface GoogleEventActions {
    * back and says why.
    */
   readonly remove: (event: GoogleCalendarEvent) => void
+  /**
+   * Run planned Calendar API calls. `optimistic` edits the shown events at
+   * once; Google's answer then replaces them. Resolves whether it worked; a
+   * refusal is shown as `failure` with Google's reason.
+   */
+  readonly apply: (
+    operations: readonly EventOperation[],
+    failure: string,
+    optimistic?: (events: readonly GoogleCalendarEvent[]) => readonly GoogleCalendarEvent[],
+  ) => Promise<boolean>
 }
+
+/** The details panel's queries, refreshed after every write. */
+export const GOOGLE_EVENT_DETAILS_QUERY_KEY = ['google-calendar', 'event-details'] as const
 
 type CachedEvents = readonly GoogleCalendarEvent[] | undefined
 
@@ -46,20 +60,26 @@ async function runWrite(
   queryClient: QueryClient,
   failure: string,
   write: () => Promise<unknown>,
-): Promise<void> {
+): Promise<boolean> {
+  let succeeded = true
   try {
     await write()
   } catch (error: unknown) {
+    succeeded = false
     toast.add({ title: failure, description: errorMessage(error), type: 'error' })
   }
   // Google's answer replaces the optimistic copy, or removes it on failure.
-  await queryClient.invalidateQueries({ queryKey: GOOGLE_EVENTS_QUERY_KEY })
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: GOOGLE_EVENTS_QUERY_KEY }),
+    queryClient.invalidateQueries({ queryKey: GOOGLE_EVENT_DETAILS_QUERY_KEY }),
+  ])
+  return succeeded
 }
 
 function createActions(
   service: GoogleCalendarService,
   queryClient: QueryClient,
-): Pick<GoogleEventActions, 'move' | 'create' | 'remove'> {
+): Omit<GoogleEventActions, 'canWrite'> {
   return {
     move: (event, span) => {
       editCachedEvents(queryClient, (events) => {
@@ -83,6 +103,8 @@ function createActions(
         color: null,
         // Not movable until Google has given it an id.
         editable: false,
+        seriesId: null,
+        done: false,
       }
       editCachedEvents(queryClient, (events) => [...events, placeholder])
       void runWrite(queryClient, 'Couldn’t create the event', () => {
@@ -92,6 +114,12 @@ function createActions(
     remove: (event) => {
       editCachedEvents(queryClient, (events) => events.filter((cached) => cached.id !== event.id))
       void runWrite(queryClient, 'Couldn’t delete the event', () => service.deleteEvent(event))
+    },
+    apply: (operations, failure, optimistic) => {
+      if (optimistic !== undefined) {
+        editCachedEvents(queryClient, optimistic)
+      }
+      return runWrite(queryClient, failure, () => service.applyEventOperations(operations))
     },
   }
 }

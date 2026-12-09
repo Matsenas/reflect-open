@@ -73,47 +73,73 @@ export interface DayBlock extends TimeRange {
 }
 
 /**
- * Where an item sits horizontally: `column` of `columns` equal lanes.
+ * Where an item sits horizontally, as fractions of its day column's width,
+ * and how many overlapping items it is drawn over.
  */
 export interface BlockLane {
-  readonly column: number
-  readonly columns: number
+  readonly left: number
+  readonly width: number
+  readonly depth: number
 }
 
+/** The whole column, under nothing. */
+export const FULL_LANE: BlockLane = { left: 0, width: 1, depth: 0 }
+
+/** The furthest a block is indented, so a deep overlap stays readable. */
+const MAX_INDENT = 0.75
+
 /**
- * Lay overlapping blocks side by side. Blocks that touch in time form a
- * cluster; each takes the first free lane, and every block in the cluster is
- * as wide as the cluster's busiest moment needs.
+ * Lay out overlapping blocks the way calendar apps do. The block that starts
+ * first keeps the full width; a block that starts while it is still running
+ * is indented to the column's right half and drawn over it, and one that
+ * starts inside that is indented again. Blocks that start at the same
+ * minute share their space side by side, so two blocks that overlap
+ * completely split it 50-50.
  */
 export function layoutDayBlocks(blocks: readonly DayBlock[]): Map<string, BlockLane> {
   const sorted = [...blocks].sort((left, right) => {
     return left.start - right.start || right.end - left.end || (left.id < right.id ? -1 : 1)
   })
   const lanes = new Map<string, BlockLane>()
-  let cluster: { id: string; column: number }[] = []
-  let laneEnds: number[] = []
-  let clusterEnd = -1
-
-  const closeCluster = (): void => {
-    for (const placed of cluster) {
-      lanes.set(placed.id, { column: placed.column, columns: laneEnds.length })
-    }
-    cluster = []
-    laneEnds = []
-  }
-
+  const placed: { end: number; depth: number }[] = []
+  const groups: DayBlock[][] = []
   for (const block of sorted) {
-    if (block.start >= clusterEnd) {
-      closeCluster()
+    const last = groups.at(-1)
+    if (last !== undefined && last[0]?.start === block.start) {
+      last.push(block)
+    } else {
+      groups.push([block])
     }
-    const free = laneEnds.findIndex((end) => end <= block.start)
-    const column = free === -1 ? laneEnds.length : free
-    laneEnds[column] = block.end
-    cluster.push({ id: block.id, column })
-    clusterEnd = Math.max(clusterEnd, block.end)
   }
-  closeCluster()
+  for (const group of groups) {
+    const start = group[0]?.start ?? 0
+    const depth = placed.reduce((deepest, block) => {
+      return block.end > start ? Math.max(deepest, block.depth + 1) : deepest
+    }, 0)
+    const left = Math.min(1 - 0.5 ** depth, MAX_INDENT)
+    const width = (1 - left) / group.length
+    for (const [position, block] of group.entries()) {
+      lanes.set(block.id, { left: left + position * width, width, depth })
+      placed.push({ end: block.end, depth })
+    }
+  }
   return lanes
+}
+
+/**
+ * The inline position of a block in `lane`: a 2px gap to its neighbours,
+ * and later, deeper blocks stacked over earlier ones.
+ */
+export function laneStyle(lane: BlockLane): {
+  left: string
+  width: string
+  zIndex: number
+} {
+  return {
+    left: `calc(${lane.left * 100}% + 2px)`,
+    width: `calc(${lane.width * 100}% - 4px)`,
+    zIndex: 10 + lane.depth,
+  }
 }
 
 /**

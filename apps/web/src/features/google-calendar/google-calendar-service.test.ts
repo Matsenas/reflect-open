@@ -300,6 +300,8 @@ describe('writes', () => {
     allDay: false,
     color: '#111111',
     editable: true,
+    seriesId: null,
+    done: false,
   }
   const span = {
     start: Date.parse('2026-11-17T13:00:00Z'),

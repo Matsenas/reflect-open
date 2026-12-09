@@ -26,6 +26,11 @@ import {
   type TimeSpan,
 } from './lib/google-events.ts'
 import {
+  eventDetailsSchema,
+  type EventOperation,
+  type GoogleEventDetails,
+} from './lib/google-event-edit.ts'
+import {
   buildAuthorizeUrl,
   codeExchangeBody,
   createOAuthState,
@@ -161,6 +166,20 @@ export interface GoogleCalendarService {
    * `auth` {@link AppError} when the sign-in may not change events.
    */
   deleteEvent(event: GoogleCalendarEvent): Promise<void>
+  /**
+   * Everything the details panel shows of an event: the occurrence, and its
+   * series when it is one occurrence of a recurring event.
+   */
+  getEventDetails(event: GoogleCalendarEvent): Promise<GoogleEventDetails>
+  /**
+   * The calendars the account may add events to, for moving an event.
+   */
+  listWritableCalendars(): Promise<GoogleCalendar[]>
+  /**
+   * Run Calendar API calls in order, as planned by `planSave`, `planDelete`
+   * or `planDone`. Stops at the first refusal.
+   */
+  applyEventOperations(operations: readonly EventOperation[]): Promise<void>
 }
 
 /**
@@ -362,6 +381,90 @@ class GoogleCalendarServiceImpl implements GoogleCalendarService {
       { method: 'DELETE', headers: { Accept: 'application/json' } },
       z.unknown(),
     )
+  }
+
+  async getEventDetails(event: GoogleCalendarEvent): Promise<GoogleEventDetails> {
+    const token = await this.#accessToken()
+    const calendar = encodeURIComponent(event.calendarId)
+    const read = (eventId: string) => {
+      return this.#getJson(
+        `${GOOGLE_CALENDAR_API}/calendars/${calendar}/events/${encodeURIComponent(eventId)}`,
+        token,
+        eventDetailsSchema,
+      )
+    }
+    const details = await read(event.eventId)
+    const series =
+      details.recurringEventId === undefined ? null : await read(details.recurringEventId)
+    return { calendarId: event.calendarId, event: details, series }
+  }
+
+  async listWritableCalendars(): Promise<GoogleCalendar[]> {
+    const token = await this.#accessToken()
+    const entries = await this.#listCalendars(token)
+    return entries
+      .filter((entry) => {
+        return (entry.accessRole === 'owner' || entry.accessRole === 'writer') && !entry.hidden
+      })
+      .map((entry) => ({
+        id: entry.id,
+        title: entry.summaryOverride ?? entry.summary ?? entry.id,
+        color: entry.backgroundColor ?? null,
+        writable: true,
+      }))
+  }
+
+  async applyEventOperations(operations: readonly EventOperation[]): Promise<void> {
+    if (operations.length === 0) {
+      return
+    }
+    const token = await this.#writeToken()
+    const base = `${GOOGLE_CALENDAR_API}/calendars`
+    for (const operation of operations) {
+      const calendar = encodeURIComponent(operation.calendarId)
+      const params = new URLSearchParams({ sendUpdates: operation.sendUpdates })
+      if ((operation.kind === 'patch' || operation.kind === 'insert') && operation.conference) {
+        params.set('conferenceDataVersion', '1')
+      }
+      switch (operation.kind) {
+        case 'patch':
+          await this.#sendJson(
+            'PATCH',
+            `${base}/${calendar}/events/${encodeURIComponent(operation.eventId)}?${params.toString()}`,
+            token,
+            operation.body,
+            z.unknown(),
+          )
+          break
+        case 'insert':
+          await this.#sendJson(
+            'POST',
+            `${base}/${calendar}/events?${params.toString()}`,
+            token,
+            operation.body,
+            z.unknown(),
+          )
+          break
+        case 'delete':
+          await this.#request(
+            `${base}/${calendar}/events/${encodeURIComponent(operation.eventId)}?${params.toString()}`,
+            token,
+            { method: 'DELETE', headers: { Accept: 'application/json' } },
+            z.unknown(),
+          )
+          break
+        case 'move':
+          params.set('destination', operation.destination)
+          await this.#sendJson(
+            'POST',
+            `${base}/${calendar}/events/${encodeURIComponent(operation.eventId)}/move?${params.toString()}`,
+            token,
+            {},
+            z.unknown(),
+          )
+          break
+      }
+    }
   }
 
   async #readKeychain(): Promise<void> {

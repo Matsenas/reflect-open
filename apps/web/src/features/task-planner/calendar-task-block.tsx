@@ -8,6 +8,7 @@ import {
   formatMinutes,
   minutesToOffset,
   resizeToOffset,
+  laneStyle,
   type BlockLane,
 } from './lib/week-layout.ts'
 import { PLANNER_CARD_CLASS_NAME } from './planner-card-style.ts'
@@ -62,7 +63,7 @@ export function CalendarTaskBlock({
       {...attributes}
       {...listeners}
       data-planner-selectable
-      data-selected={selectedKey === item.key ? '' : undefined}
+      data-selected={selectedKey === item.key ? 'true' : undefined}
       onClick={() => select({ key: item.key, remove: () => actions.remove(item) })}
       onDoubleClick={(event) => onOpen(item, event.metaKey || event.ctrlKey)}
       onKeyDown={(event) => {
@@ -75,15 +76,16 @@ export function CalendarTaskBlock({
       style={{
         top: minutesToOffset(shown.start) + 1,
         height,
-        left: `calc(${(lane.column / lane.columns) * 100}% + 2px)`,
-        width: `calc(${100 / lane.columns}% - 4px)`,
+        ...laneStyle(lane),
+        ...(resized === null ? {} : { zIndex: 30 }),
       }}
       className={cn(
         PLANNER_CARD_CLASS_NAME,
-        'absolute z-10 touch-none overflow-hidden py-0.5 pr-1.5 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+        'absolute touch-none overflow-hidden py-0.5 pr-1.5 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
         item.task.checked ? 'cursor-default' : 'cursor-grab',
+        lane.depth > 0 && 'outline-1 outline-surface',
         isDragging && 'opacity-40',
-        resized !== null && 'z-20 shadow-md',
+        resized !== null && 'shadow-md',
       )}
     >
       <PlannerTaskContent
