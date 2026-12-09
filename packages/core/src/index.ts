@@ -369,6 +369,14 @@ export {
   DEFAULT_OPENAI_COMPATIBLE_BASE_URL,
   isPlainHttpRemoteBaseUrl,
 } from './ai/openai-compatible.ts'
+export {
+  OPENAI_REGIONS,
+  OPENAI_REGION_LABELS,
+  openAiBaseUrl,
+  openAiRegionLabel,
+  openAiRegionSchema,
+  type OpenAiRegion,
+} from './ai/openai-region.ts'
 export { isHttpBaseUrl } from './lib/http-url.ts'
 
 export {
@@ -442,7 +450,13 @@ export {
   foldTag,
   foldFallbackTitleKey,
   isTagName,
+  readNoteAliases,
+  rejectAlias,
+  withAlias,
+  withoutAlias,
+  type AliasRejection,
   type Frontmatter,
+  type NoteAliases,
   type Span,
   type Heading,
   type Resolution,

@@ -5,15 +5,34 @@ import {
   aiProviderRequiresApiKey,
   CHATGPT_MANAGE_USAGE_URL,
   errorMessage,
+  OPENAI_REGIONS,
+  openAiRegionLabel,
   providerModels,
   type AiProviderConfig,
+  type OpenAiRegion,
 } from '@reflect/core'
 import { Drawer, DrawerContent, DrawerTitle } from '@/mobile/scroll-drawer.tsx'
 import { useAsyncAction } from '@/hooks/use-async-action.ts'
-import { SettingsActionRow, SettingsGroup, SettingsSelectRow } from '@/mobile/settings-list.tsx'
+import {
+  SettingsActionRow,
+  SettingsGroup,
+  SettingsMenuRow,
+  SettingsSelectRow,
+  type SettingsMenuOption,
+} from '@/mobile/settings-list.tsx'
 import { chatGptReconnectAction, chatGptStatusMessage } from '@/lib/chatgpt-status.ts'
 import { useStore } from '@/lib/use-store.ts'
 import { useAppServices, useCoreServices } from '@/services/services-provider.tsx'
+
+/** The menu value of an OpenAI entry without a region (the global endpoint). */
+const GLOBAL_REGION = 'global'
+
+// One native menu row in the actions group: the sheet does not scroll, so a
+// row per region, or a group of its own, pushes the actions off a phone screen.
+const REGION_OPTIONS: readonly SettingsMenuOption<OpenAiRegion | typeof GLOBAL_REGION>[] = [
+  { value: GLOBAL_REGION, label: openAiRegionLabel(undefined) },
+  ...OPENAI_REGIONS.map((region) => ({ value: region, label: openAiRegionLabel(region) })),
+]
 
 interface AiProviderActionsDrawerProps {
   /**
@@ -26,6 +45,10 @@ interface AiProviderActionsDrawerProps {
   onMakeDefault: (id: string) => void
   onSetDefaultModel: (id: string, model: string) => void
   /**
+   * Change an OpenAI entry's data-residency region (undefined = global).
+   */
+  onSetOpenAiRegion: (id: string, region: OpenAiRegion | undefined) => void
+  /**
    * Delete the entry's credentials, then drop the settings entry.
    */
   onRemove: (id: string) => Promise<void>
@@ -36,8 +59,9 @@ interface AiProviderActionsDrawerProps {
 }
 
 /**
- * The per-provider management sheet: make-default and remove for a
- * configured provider row in Settings.
+ * The per-provider management sheet: default model, an OpenAI entry's
+ * data-residency region, make-default and remove for a configured provider
+ * row in Settings.
  */
 export function AiProviderActionsDrawer({
   provider,
@@ -46,6 +70,7 @@ export function AiProviderActionsDrawer({
   onOpenChange,
   onMakeDefault,
   onSetDefaultModel,
+  onSetOpenAiRegion,
   onRemove,
   onReconnect,
 }: AiProviderActionsDrawerProps): ReactElement {
@@ -117,6 +142,17 @@ export function AiProviderActionsDrawer({
                 ))}
               </SettingsGroup>
               <SettingsGroup>
+                {provider.provider === 'openai' ? (
+                  <SettingsMenuRow
+                    label="Data residency"
+                    value={provider.region ?? GLOBAL_REGION}
+                    options={REGION_OPTIONS}
+                    onChange={(region) => {
+                      onSetOpenAiRegion(provider.id, region === GLOBAL_REGION ? undefined : region)
+                      onOpenChange(false)
+                    }}
+                  />
+                ) : null}
                 <SettingsActionRow
                   label={isDefault ? 'Default provider' : 'Use as default'}
                   disabled={isDefault}

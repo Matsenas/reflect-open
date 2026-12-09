@@ -28,9 +28,17 @@ Resolution is deterministic: both devices produce identical bytes and converge.
 4. **Only metadata differs**: merged key by key.
 5. **Both devices only appended**: both tails are kept, oldest first. This is the common
    daily-note case. Two devices creating the same day offline (iCloud leaves `2026-07-04 2.md`)
-   fold back into one file the same way.
+   fold back into one file the same way. A line that only extends or cuts short a line on the
+   other side, even under a different list marker, is one line edited twice, so it falls through
+   to the next rule instead of leaving the half-typed draft beside the finished line.
 6. **Anything else**: a word-level merge keeps the words both sides added. Reflect never writes
    conflict markers.
+
+A conflict a device has **with itself** never reaches the iCloud ladder. iCloud can fork a note
+when a save replaces the file while the previous save is still uploading. When the current file is
+exactly the app's latest write and every conflict version is one of its earlier writes (tracked in
+memory for the running process), the current file is kept as is. That result is not a new shadow
+base, since other devices may not have seen it yet.
 
 The same ladder runs for a Git pull, the iCloud sweep, and an editor save that meets a newer file
 on disk. Only `.md` files go through it.

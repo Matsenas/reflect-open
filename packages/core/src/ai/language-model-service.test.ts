@@ -184,6 +184,24 @@ describe('LanguageModelService', () => {
     expect(JSON.parse(calls[0]!.body!)).toMatchObject({ store: false })
   })
 
+  it('routes a data-residency OpenAI entry to its regional endpoint without storing', async () => {
+    const calls: RecordedCall[] = []
+
+    await expect(
+      answerText(
+        await languageModel(
+          { ...OPENAI_CONFIG, region: 'eu' },
+          'sk-test',
+          recordingFetch(calls, OPENAI_RESPONSES_EVENTS),
+        ),
+      ),
+    ).resolves.toBe('ok')
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.url).toBe('https://eu.api.openai.com/v1/responses')
+    expect(JSON.parse(calls[0]!.body!)).toMatchObject({ store: false })
+  })
+
   it('routes Claude Sonnet 5 through Anthropic Messages with direct-browser access', async () => {
     const calls: RecordedCall[] = []
 

@@ -2,6 +2,7 @@ import { getWeekStart, type Weekday } from '@reflect/utils'
 import { z } from 'zod'
 import { TEXT_CAPTURE_PARENT_MAX_LENGTH } from '../capture/text-capture-limits.ts'
 import { isHttpBaseUrl, normalizeOpenAICompatibleBaseUrl } from '../lib/http-url.ts'
+import { openAiRegionSchema } from '../ai/openai-region.ts'
 
 /**
  * The user-settings schema. Rust persists an opaque JSON object in the OS
@@ -343,6 +344,8 @@ export const openAiCompatibleBaseUrlSchema = z
  * by `id`, see `aiKeySecretName`) and never in this document; `keyHint` keeps
  * only the key's trailing characters. The app-wide default is the sibling
  * `defaultAiProviderId`, so "at most one default" holds by construction.
+ * OpenAI entries may carry a data-residency region, which selects the regional
+ * endpoint.
  */
 const aiProviderConfigBaseSchema = z.object({
   id: z.string().min(1),
@@ -352,6 +355,11 @@ const aiProviderConfigBaseSchema = z.object({
 
 const openAiProviderConfigSchema = aiProviderConfigBaseSchema.extend({
   provider: z.literal('openai'),
+  /**
+   * The project's data-residency region. Absent (the default) means the
+   * global endpoint; an unknown value degrades to global.
+   */
+  region: openAiRegionSchema.optional().catch(undefined),
 })
 
 const anthropicProviderConfigSchema = aiProviderConfigBaseSchema.extend({

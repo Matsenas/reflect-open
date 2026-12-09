@@ -1,4 +1,4 @@
-import { page } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AiProviderConfig } from '@reflect/core'
 import { renderInApp } from '@/test-utils/render-in-app.tsx'
@@ -13,6 +13,7 @@ const PROVIDER: AiProviderConfig = {
 
 const onMakeDefault = vi.fn<(id: string) => void>()
 const onSetDefaultModel = vi.fn<(id: string, model: string) => void>()
+const onSetOpenAiRegion = vi.fn<(id: string, region: string | undefined) => void>()
 const onRemove = vi.fn<(id: string) => Promise<void>>()
 const onOpenChange = vi.fn<(open: boolean) => void>()
 const onReconnect = vi.fn<(id: string, forceConsent: boolean) => void>()
@@ -22,6 +23,7 @@ beforeEach(async () => {
   await page.viewport(390, 844)
   onMakeDefault.mockReset()
   onSetDefaultModel.mockReset()
+  onSetOpenAiRegion.mockReset()
   onRemove.mockReset().mockResolvedValue(undefined)
   onOpenChange.mockReset()
   onReconnect.mockReset()
@@ -40,6 +42,7 @@ async function renderSheet(isDefault = false, provider: AiProviderConfig = PROVI
       onOpenChange={onOpenChange}
       onMakeDefault={onMakeDefault}
       onSetDefaultModel={onSetDefaultModel}
+      onSetOpenAiRegion={onSetOpenAiRegion}
       onRemove={onRemove}
       onReconnect={onReconnect}
     />,
@@ -69,6 +72,18 @@ describe('AiProviderActionsDrawer', () => {
     await page.getByRole('button', { name: 'GPT-5.4 mini' }).click()
 
     expect(onSetDefaultModel).toHaveBeenCalledWith('p1', 'gpt-5.4-mini')
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('moves an OpenAI provider to a data-residency region and closes', async () => {
+    await renderSheet()
+
+    await userEvent.selectOptions(
+      page.getByRole('combobox', { name: 'Data residency' }),
+      'Europe (EEA + Switzerland)',
+    )
+
+    expect(onSetOpenAiRegion).toHaveBeenCalledWith('p1', 'eu')
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 

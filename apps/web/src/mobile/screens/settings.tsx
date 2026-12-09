@@ -265,8 +265,15 @@ export function MobileSettings(): ReactElement {
     sheet?.kind !== 'host',
     sheet?.kind === 'host' ? sheet.remoteUrl : undefined,
   )
-  const { providers, defaultProvider, addProvider, removeProvider, makeDefault, setDefaultModel } =
-    useAiProviders()
+  const {
+    providers,
+    defaultProvider,
+    addProvider,
+    removeProvider,
+    makeDefault,
+    setDefaultModel,
+    setOpenAiRegion,
+  } = useAiProviders()
   const [addProviderOpen, setAddProviderOpen] = useState(false)
   const [chatGptTarget, setChatGptTarget] = useState<{
     configId: string | null
@@ -728,6 +735,7 @@ export function MobileSettings(): ReactElement {
         }}
         onMakeDefault={makeDefault}
         onSetDefaultModel={setDefaultModel}
+        onSetOpenAiRegion={setOpenAiRegion}
         onRemove={removeProvider}
         onReconnect={(configId, forceConsent) => {
           setManagedProvider(null)
