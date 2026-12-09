@@ -16,6 +16,7 @@ import {
   type GoogleCalendarState,
   type KeychainPort,
 } from './google-calendar-service.ts'
+import { GoogleEventCache } from './lib/event-cache.ts'
 import type { GoogleCalendarEvent } from './lib/google-events.ts'
 import { createTauriOAuthLoopback } from '@/services/tauri-oauth-loopback.ts'
 import { useCalendarVisibility } from './use-calendar-visibility.ts'
@@ -77,15 +78,31 @@ export function useGoogleCalendarState(): GoogleCalendarState {
 export const GOOGLE_EVENTS_QUERY_KEY = ['google-calendar', 'events'] as const
 
 const NO_EVENTS: readonly GoogleCalendarEvent[] = []
+
+function browserStorage(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The events loaded before, per week, kept on this machine: a week shows
+ * them at once while Google is asked again.
+ */
+export const googleEventCache = new GoogleEventCache(browserStorage())
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000
 
 export interface GoogleEventsResult {
   readonly events: readonly GoogleCalendarEvent[]
   /** Why the events could not be loaded; null when they were, or none were asked for. */
   readonly error: string | null
+  /** Whether a week is still loading with nothing to show for it yet. */
+  readonly loading: boolean
 }
 
-const DISCONNECTED: GoogleEventsResult = { events: NO_EVENTS, error: null }
+const DISCONNECTED: GoogleEventsResult = { events: NO_EVENTS, error: null, loading: false }
 
 /**
  * One result from the weekly queries: every event once, and the first error.
@@ -94,6 +111,7 @@ function mergeWeeks(
   results: ReadonlyArray<{
     data?: readonly GoogleCalendarEvent[] | undefined
     error: Error | null
+    isFetching: boolean
   }>,
 ): GoogleEventsResult {
   const byId = new Map<string, GoogleCalendarEvent>()
@@ -103,7 +121,11 @@ function mergeWeeks(
     }
   }
   const error = results.find((result) => result.error !== null)?.error ?? null
-  return { events: [...byId.values()], error: error === null ? null : error.message }
+  return {
+    events: [...byId.values()],
+    error: error === null ? null : error.message,
+    loading: results.some((result) => result.isFetching && result.data === undefined),
+  }
 }
 
 /**
@@ -128,20 +150,31 @@ export function useGoogleEvents(days: readonly string[]): GoogleEventsResult {
     }
     return chunks
   }, [days])
+  const visibilityKey = JSON.stringify(visibility)
   const merged = useQueries({
-    queries: weeks.map(({ first, last }) => ({
-      queryKey: [...GOOGLE_EVENTS_QUERY_KEY, accountIds, visibility, first, last],
-      queryFn: () => {
-        return service.listEvents(
-          { start: dayRange(first).start, end: dayRange(last).end },
-          visibility,
-        )
-      },
-      enabled,
-      staleTime: 60_000,
-      refetchInterval: REFRESH_INTERVAL_MS,
-      refetchOnWindowFocus: true,
-    })),
+    queries: weeks.map(({ first, last }) => {
+      const cacheKey = [accountIds, visibilityKey, first, last].join('|')
+      const cached = enabled ? googleEventCache.read(cacheKey) : undefined
+      return {
+        queryKey: [...GOOGLE_EVENTS_QUERY_KEY, accountIds, visibility, first, last],
+        queryFn: async () => {
+          const events = await service.listEvents(
+            { start: dayRange(first).start, end: dayRange(last).end },
+            visibility,
+          )
+          googleEventCache.write(cacheKey, events, Date.now())
+          return events
+        },
+        // Shown at once, then replaced: it is older than `staleTime`.
+        ...(cached === undefined
+          ? {}
+          : { initialData: [...cached.events], initialDataUpdatedAt: cached.savedAt }),
+        enabled,
+        staleTime: 60_000,
+        refetchInterval: REFRESH_INTERVAL_MS,
+        refetchOnWindowFocus: true,
+      }
+    }),
     combine: mergeWeeks,
   })
   // Gate on `enabled`, not just the cache: the query keeps its last payload

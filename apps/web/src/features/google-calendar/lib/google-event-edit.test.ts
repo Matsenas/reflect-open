@@ -10,6 +10,7 @@ import {
   planDone,
   planSave,
   repeatLabel,
+  reschedulesGuests,
   saveScopes,
   type EventResource,
   type GoogleEventDetails,
@@ -252,5 +253,21 @@ describe('planDelete', () => {
       eventId: 's1_20261208',
       body: { extendedProperties: { private: { reflectDone: 'true' } } },
     })
+  })
+})
+
+describe('reschedulesGuests', () => {
+  it('asks only when the times of an event with other people change', () => {
+    const original = draftFromDetails(oneOff)
+    expect(reschedulesGuests(original, { ...original, startMinutes: 630 })).toBe(true)
+    expect(reschedulesGuests(original, { ...original, title: 'Call Ann' })).toBe(false)
+    const alone = { ...original, guests: original.guests.filter((guest) => guest.self) }
+    expect(reschedulesGuests(alone, { ...alone, startMinutes: 630 })).toBe(false)
+  })
+
+  it('emails the guests about a save they were asked about', () => {
+    const original = draftFromDetails(oneOff)
+    const [patch] = planSave(oneOff, original, { ...original, startMinutes: 630 }, 'this', true)
+    expect(patch?.sendUpdates).toBe('all')
   })
 })

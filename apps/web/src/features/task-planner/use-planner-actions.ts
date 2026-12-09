@@ -1,5 +1,12 @@
 import { useMemo } from 'react'
-import { AppError, errorMessage, todaysDailyTarget, type OpenTask } from '@reflect/core'
+import {
+  AppError,
+  errorMessage,
+  isDaily,
+  todaysDailyTarget,
+  type InsertTaskTarget,
+  type OpenTask,
+} from '@reflect/core'
 import { useAppServices, useCoreServices } from '@/services/services-provider.tsx'
 import { placeTask, retitleTask, type PlannerTask, type TaskPlacement } from './lib/planner-task.ts'
 import {
@@ -28,8 +35,9 @@ export interface PlannerActions {
    * Change a task's schedule, group, duration and/or repeat in one write.
    * Putting a task on a day moves it into that day's daily note, with its
    * subtodos and notes; a task from another note gets a link back to it.
+   * `title` renames the task in the same write.
    */
-  readonly place: (item: PlannerTask, placement: TaskPlacement) => void
+  readonly place: (item: PlannerTask, placement: TaskPlacement, title?: string) => void
   /**
    * Check or uncheck a task. Checking a repeating task adds its next occurrence.
    */
@@ -38,6 +46,12 @@ export interface PlannerActions {
    * Add a task to today's daily note, tagged for the group.
    */
   readonly add: (text: string, groupTag: string | null) => void
+  /**
+   * Take the task off the calendar, into the list without a date. A task in
+   * a daily note leaves it: back to the note its trailing `[[link]]` names,
+   * without that link, else to the Tasks note.
+   */
+  readonly unschedule: (item: PlannerTask, groupTag?: string | null) => void
   readonly remove: (item: PlannerTask) => void
   /**
    * Add a copy of the task at the end of its list in its note.
@@ -69,12 +83,42 @@ export function withOriginLink(markdown: string, noteTitle: string): string {
   return `${markdown.trimEnd()} [[${title}]]`
 }
 
+/** The note undated tasks from daily notes go to when they name no other. */
+const TASKS_NOTE_TITLE = 'Tasks'
+
+function noteTarget(notePath: string, noteTitle: string): InsertTaskTarget {
+  return { notePath, noteTitle, dailyDate: null, isPinned: false, pinnedOrder: null }
+}
+
+const TRAILING_LINK_RE = /\s*\[\[([^[\]|]+)\]\]\s*$/
+
+/**
+ * The note named by the `[[link]]` that ends the task (as
+ * {@link withOriginLink} adds it), and the task without it; null when it
+ * ends with no link, or with a date's.
+ */
+export function takeOriginLink(markdown: string): { title: string; rest: string } | null {
+  const match = TRAILING_LINK_RE.exec(markdown)
+  const title = match?.[1]?.trim()
+  if (match === null || title === undefined || title === '' || /^\d{4}-\d{2}-\d{2}$/.test(title)) {
+    return null
+  }
+  return { title, rest: markdown.slice(0, match.index).trimEnd() }
+}
+
 function lineOf(item: PlannerTask): TaskLine {
   return { markdown: item.task.markdown, checked: item.task.checked, occurrence: item.occurrence }
 }
 
 export function usePlannerActions(today: string): PlannerActions {
-  const { tasks: taskService, noteDocuments, graphSession, clock } = useCoreServices()
+  const {
+    tasks: taskService,
+    noteDocuments,
+    noteLinkResolver,
+    noteCreation,
+    graphSession,
+    clock,
+  } = useCoreServices()
   const { operations, clipboard } = useAppServices()
 
   return useMemo(() => {
@@ -112,18 +156,18 @@ export function usePlannerActions(today: string): PlannerActions {
     const editSource = (item: PlannerTask, transform: (source: string) => string) => {
       return editNote(item.task.notePath, transform)
     }
-    // Add the task to the daily note of `date` as `markdown`, carry the lines
-    // under it along, then take it out of its old note.
-    const moveToDaily = async (
+    // Add the task to `target` as `markdown`, carry the lines under it
+    // along, then take it out of its old note.
+    const moveToNote = async (
       item: PlannerTask,
-      date: string,
+      target: InsertTaskTarget,
       markdown: string,
     ): Promise<void> => {
       const children = taskChildLines(
         await noteDocuments.readSource(item.task.notePath),
         lineOf(item),
       )
-      const added = commands.add(todaysDailyTarget(date))
+      const added = commands.add(target)
       await write(added, markdown)
       if (children.length === 0) {
         await commands.remove([item.task])
@@ -132,22 +176,28 @@ export function usePlannerActions(today: string): PlannerActions {
       await editNote(added.notePath, (source) => insertChildLines(source, markdown, children))
       await editSource(item, (source) => removeTaskBlock(source, lineOf(item)))
     }
-    const place = (item: PlannerTask, placement: TaskPlacement): void => {
+    const place = (item: PlannerTask, placement: TaskPlacement, title?: string): void => {
+      // The new text is built from the renamed task; the write still finds
+      // the task by its old text.
+      const base =
+        title === undefined || title.trim() === item.title
+          ? item
+          : { ...item, task: { ...item.task, markdown: retitleTask(item, title) } }
       const schedule = placement.schedule
       if (schedule === undefined || schedule === null || item.task.dailyDate === schedule.date) {
         // In its own day's daily note an all-day task needs no date written.
         const own = schedule !== undefined && schedule !== null && schedule.time === null
-        edit(item, placeTask(item, own ? { ...placement, schedule: null } : placement))
+        edit(item, placeTask(base, own ? { ...placement, schedule: null } : placement))
         return
       }
-      let markdown = placeTask(item, {
+      let markdown = placeTask(base, {
         ...placement,
         schedule: schedule.time === null ? null : schedule,
       })
       if (item.task.dailyDate === null) {
         markdown = withOriginLink(markdown, item.task.noteTitle)
       }
-      run('Moving task', () => moveToDaily(item, schedule.date, markdown))
+      run('Moving task', () => moveToNote(item, todaysDailyTarget(schedule.date), markdown))
     }
     const copyAfter = (item: PlannerTask, markdown: string): Promise<void> => {
       return write(commands.continueAfter(item.task), markdown)
@@ -155,6 +205,40 @@ export function usePlannerActions(today: string): PlannerActions {
 
     return {
       place,
+      unschedule: (item, groupTag) => {
+        const placement = { schedule: null, ...(groupTag === undefined ? {} : { groupTag }) }
+        if (item.task.dailyDate === null) {
+          edit(item, placeTask(item, placement))
+          return
+        }
+        run('Moving task', async () => {
+          const { session } = graphSession.get()
+          if (session === null) {
+            throw new AppError('noGraph', 'No graph is open.')
+          }
+          let markdown = placeTask(item, placement)
+          let target: InsertTaskTarget | null = null
+          const origin = takeOriginLink(markdown)
+          if (origin !== null) {
+            const found = await noteLinkResolver.resolveWikiTarget(origin.title, session.generation)
+            if (found.kind === 'resolved' && !isDaily(found.path)) {
+              target = noteTarget(found.path, origin.title)
+              markdown = origin.rest
+            }
+          }
+          if (target === null) {
+            const tasksNote = await noteCreation.resolveOrCreateNoteWithTitle(
+              TASKS_NOTE_TITLE,
+              session.generation,
+            )
+            if (tasksNote.kind !== 'resolved' && tasksNote.kind !== 'created') {
+              throw new AppError('notFound', `Couldn’t open the ${TASKS_NOTE_TITLE} note.`)
+            }
+            target = noteTarget(tasksNote.path, TASKS_NOTE_TITLE)
+          }
+          await moveToNote(item, target, markdown)
+        })
+      },
       toggle: (item) => {
         const { task, repeat, schedule } = item
         if (!task.checked && repeat !== null) {
@@ -205,5 +289,15 @@ export function usePlannerActions(today: string): PlannerActions {
         })
       },
     }
-  }, [clipboard, clock, graphSession, noteDocuments, operations, taskService, today])
+  }, [
+    clipboard,
+    clock,
+    graphSession,
+    noteCreation,
+    noteDocuments,
+    noteLinkResolver,
+    operations,
+    taskService,
+    today,
+  ])
 }

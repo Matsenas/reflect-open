@@ -48,6 +48,7 @@ import {
   planDelete,
   planDone,
   planSave,
+  reschedulesGuests,
   repeatLabel,
   saveScopes,
   isoDateOf,
@@ -59,6 +60,7 @@ import {
   type ResponseStatus,
 } from './lib/google-event-edit.ts'
 import type { GoogleCalendarEvent } from './lib/google-events.ts'
+import { GuestChangeDialog } from './guest-change-dialog.tsx'
 import { RecurrenceScopeDialog } from './recurrence-scope-dialog.tsx'
 import { RepeatDialog } from './repeat-dialog.tsx'
 import { useGoogleCalendarService } from './use-google-calendar.ts'
@@ -82,9 +84,26 @@ interface EditorHandle extends GoogleEventDetailsHandle {
   discard(): void
 }
 
+/**
+ * The planner task behind an event Reflect keeps for it. The task leads, so
+ * the panel ticks, deletes and reschedules the task, and the event follows.
+ */
+export interface EventTaskBinding {
+  readonly done: boolean
+  readonly toggle: () => void
+  readonly remove: () => void
+  /** The title and times saved in the panel, for the task to take too. */
+  readonly saved: (change: {
+    readonly title: string
+    readonly date: string
+    readonly time: { readonly start: number; readonly end: number } | null
+  }) => void
+}
+
 interface GoogleEventDetailsProps {
   ref?: Ref<GoogleEventDetailsHandle> | undefined
   event: GoogleCalendarEvent
+  task?: EventTaskBinding | undefined
   /** The event's block on the grid, which the panel sits beside. */
   anchor: Element
   onClose: () => void
@@ -225,6 +244,7 @@ function guestSummary(guests: readonly DraftGuest[]): string {
 interface EditorProps {
   ref: Ref<EditorHandle>
   event: GoogleCalendarEvent
+  task: EventTaskBinding | undefined
   details: EventDetails
   onClose: () => void
 }
@@ -234,7 +254,7 @@ interface EditorProps {
  * the edits; Save writes it to Google, asking which occurrences first when
  * the event repeats.
  */
-function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElement {
+function EventEditor({ ref, event, task, details, onClose }: EditorProps): ReactElement {
   const actions = useGoogleEventActions()
   const service = useGoogleCalendarService()
   // The account the event was read through, which organises a new guest list.
@@ -246,11 +266,14 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
   const [guestInput, setGuestInput] = useState('')
   const [dialog, setDialog] = useState<
     | { kind: 'repeat' }
+    | { kind: 'guests' }
     | { kind: 'scope'; action: 'save' | 'delete'; scopes: readonly EditScope[] }
     | null
   >(null)
   const [saving, setSaving] = useState(false)
-  const [done, setDone] = useState(event.done)
+  const [done, setDone] = useState(task?.done ?? event.done)
+  // Whether the save under way emails the guests, once they were asked.
+  const [notify, setNotify] = useState(false)
   const editable = actions.canWrite && event.editable && canEditDetails(details)
   const invited = draft.response !== null
   const dirty = changedFields(original, draft).size > 0
@@ -268,15 +291,28 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
     setDraft((current) => ({ ...current, ...change }))
   }
 
-  const save = async (scope: EditScope): Promise<void> => {
+  const save = async (scope: EditScope, notifyGuests = notify): Promise<void> => {
     setDialog(null)
     setSaving(true)
     const saved = await actions.apply(
       event.account,
-      planSave(details, original, draft, scope),
+      planSave(details, original, draft, scope, notifyGuests),
       'Couldn’t save the event',
     )
     setSaving(false)
+    if (saved && task !== undefined) {
+      const title = draft.title.trim()
+      task.saved({
+        title: title === '' ? event.title : title,
+        date: draft.startDate,
+        time: draft.allDay
+          ? null
+          : {
+              start: draft.startMinutes,
+              end: draft.endDate === draft.startDate ? draft.endMinutes : 24 * 60,
+            },
+      })
+    }
     if (saved) {
       onClose()
     }
@@ -299,16 +335,31 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
     })
   }
 
-  const requestSave = (): void => {
+  const chooseScope = (notifyGuests: boolean): void => {
+    setNotify(notifyGuests)
     const scopes = saveScopes(details, original, draft)
     if (scopes.length === 0) {
-      void save('this')
+      void save('this', notifyGuests)
     } else {
       setDialog({ kind: 'scope', action: 'save', scopes })
     }
   }
 
+  const requestSave = (): void => {
+    if (reschedulesGuests(original, draft)) {
+      setDialog({ kind: 'guests' })
+    } else {
+      chooseScope(false)
+    }
+  }
+
   const requestDelete = (): void => {
+    if (task !== undefined) {
+      // The task goes, and its event with it.
+      onClose()
+      task.remove()
+      return
+    }
     if (!deletable) {
       return
     }
@@ -329,6 +380,11 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
 
   const toggleDone = (): void => {
     const next = !done
+    if (task !== undefined) {
+      setDone(next)
+      task.toggle()
+      return
+    }
     // The panel shows the event as it was selected, so it keeps its own tick
     // and puts it back when Google refuses.
     setDone(next)
@@ -779,6 +835,13 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
           }}
         />
       ) : null}
+      {dialog?.kind === 'guests' ? (
+        <GuestChangeDialog
+          title={draft.title.trim() === '' ? event.title : draft.title}
+          onCancel={() => setDialog(null)}
+          onConfirm={chooseScope}
+        />
+      ) : null}
       {dialog?.kind === 'scope' ? (
         <RecurrenceScopeDialog
           action={dialog.action}
@@ -806,6 +869,7 @@ function EventEditor({ ref, event, details, onClose }: EditorProps): ReactElemen
 export function GoogleEventDetails({
   ref,
   event,
+  task,
   anchor,
   onClose,
 }: GoogleEventDetailsProps): ReactElement {
@@ -877,7 +941,13 @@ export function GoogleEventDetails({
         ) : (
           // The editor keeps its draft across refetches: it reads the details
           // it opened with only to start the draft.
-          <EventEditor ref={editorRef} event={event} details={details.data} onClose={onClose} />
+          <EventEditor
+            ref={editorRef}
+            event={event}
+            task={task}
+            details={details.data}
+            onClose={onClose}
+          />
         )}
       </PopoverContent>
     </Popover>

@@ -7,7 +7,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderHookInApp } from '@/test-utils/render-in-app.tsx'
 import { buildPlannerTasks, type PlannerTask } from './lib/planner-task.ts'
-import { usePlannerActions } from './use-planner-actions.ts'
+import { takeOriginLink, usePlannerActions, withOriginLink } from './use-planner-actions.ts'
 
 const TODAY = '2026-12-09'
 const NEW_ROW = makeOpenTask({ notePath: `daily/${TODAY}.md`, astPath: [9], markdown: '' })
@@ -131,5 +131,28 @@ describe('usePlannerActions', () => {
     expect(commands.continueAfter).toHaveBeenCalledWith(item.task)
     expect(commands.setDraft).toHaveBeenCalledWith(NEW_ROW, item.task.markdown)
     expect(commands.remove).toHaveBeenCalledWith([item.task])
+  })
+})
+
+describe('origin links', () => {
+  it('reads back the link a moved task was given, but not a date', () => {
+    expect(takeOriginLink(withOriginLink('Write report #work', 'Plan'))).toEqual({
+      title: 'Plan',
+      rest: 'Write report #work',
+    })
+    expect(takeOriginLink('Call [[Ann]] later')).toBeNull()
+    expect(takeOriginLink('Review [[2026-12-09]]')).toBeNull()
+  })
+})
+
+describe('unschedule', () => {
+  it('only drops the date of a task outside daily notes', async () => {
+    const actions = await renderActions()
+    const item = plannerTask(`Write report [[${TODAY}]] 10:00-11:00`)
+
+    actions.unschedule(item, 'home')
+
+    expect(commands.setDraft).toHaveBeenCalledWith(item.task, 'Write report #home')
+    expect(commands.add).not.toHaveBeenCalled()
   })
 })

@@ -1,6 +1,7 @@
 import { useState, type PointerEvent, type ReactElement } from 'react'
 import { useDraggable } from '@dnd-kit/core'
 import { cn } from '@/lib/utils.ts'
+import type { GoogleCalendarEvent } from '../google-calendar/lib/google-events.ts'
 import { dragId } from './lib/planner-dnd.ts'
 import type { PlannerTask } from './lib/planner-task.ts'
 import type { TimeRange } from './lib/task-schedule.ts'
@@ -19,6 +20,8 @@ interface CalendarTaskBlockProps {
   item: PlannerTask
   time: TimeRange
   lane: BlockLane
+  /** The Google event Reflect keeps for the task, whose details a click opens. */
+  event: GoogleCalendarEvent | undefined
   timeFormat: '12h' | '24h'
   onOpen: (item: PlannerTask, openInNewWindow: boolean) => void
   onResize: (item: PlannerTask, time: TimeRange) => void
@@ -34,6 +37,7 @@ export function CalendarTaskBlock({
   item,
   time,
   lane,
+  event,
   timeFormat,
   onOpen,
   onResize,
@@ -62,7 +66,13 @@ export function CalendarTaskBlock({
       {...listeners}
       data-planner-selectable
       data-selected={selectedKey === item.key ? 'true' : undefined}
-      onClick={() => select({ key: item.key, remove: () => actions.remove(item) })}
+      onClick={(click) => {
+        select({
+          key: item.key,
+          remove: () => actions.remove(item),
+          ...(event === undefined ? {} : { event, anchor: click.currentTarget, task: item }),
+        })
+      }}
       onDoubleClick={(event) => onOpen(item, event.metaKey || event.ctrlKey)}
       onKeyDown={(event) => {
         if (event.key === 'Enter' && event.target === event.currentTarget) {

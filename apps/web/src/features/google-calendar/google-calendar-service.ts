@@ -17,6 +17,7 @@ import {
   eventTimesBody,
   GOOGLE_CALENDAR_API,
   mergeCalendarEvents,
+  TASK_PROPERTY,
   toGoogleCalendarEvent,
   visibleCalendars,
   type CalendarListEntry,
@@ -142,6 +143,14 @@ export interface GoogleCalendarChoice {
   readonly primary: boolean
 }
 
+/**
+ * Reflect's events for planner tasks, and the account that keeps them.
+ */
+export interface TaskEventList {
+  readonly account: string
+  readonly events: readonly GoogleCalendarEvent[]
+}
+
 export interface GoogleAccountCalendars {
   readonly account: string
   readonly calendars: readonly GoogleCalendarChoice[]
@@ -214,12 +223,23 @@ export interface GoogleCalendarService {
    */
   listCalendars(): Promise<GoogleAccountCalendars[]>
   /**
+   * The events Reflect keeps for planner tasks in the default calendar (the
+   * primary calendar of the first account that may write) overlapping
+   * `range`, whether or not that calendar is shown. Null when no account
+   * may write.
+   */
+  listTaskEvents(range: TimeSpan): Promise<TaskEventList | null>
+  /**
    * Move a timed event to `span` and resolve with the event as Google now
    * has it. For one occurrence of a recurring event only that occurrence
-   * moves. Guests are not emailed. Rejects with an `auth` {@link AppError}
-   * when the sign-in may not change events.
+   * moves. Guests are emailed only with `notify`. Rejects with an `auth`
+   * {@link AppError} when the sign-in may not change events.
    */
-  moveEvent(event: GoogleCalendarEvent, span: TimeSpan): Promise<GoogleCalendarEvent>
+  moveEvent(
+    event: GoogleCalendarEvent,
+    span: TimeSpan,
+    notify?: boolean,
+  ): Promise<GoogleCalendarEvent>
   /**
    * Create a timed event on the primary calendar of the first account that
    * may write.
@@ -422,6 +442,21 @@ class GoogleCalendarServiceImpl implements GoogleCalendarService {
     return mergeCalendarEvents(perAccount.flat())
   }
 
+  async listTaskEvents(range: TimeSpan): Promise<TaskEventList | null> {
+    await this.load()
+    const writer = this.#accounts.find((auth) => grantsEventWrites(auth.scope))
+    if (writer === undefined || this.#client === null) {
+      return null
+    }
+    const account = accountIdOf(writer)
+    const token = await this.#accessToken(account)
+    const calendar = { id: 'primary', title: '', color: null, writable: true }
+    const events = await this.#listCalendarEvents(token, calendar, range, {
+      privateExtendedProperty: `${TASK_PROPERTY}=1`,
+    })
+    return { account, events: events.map((event) => ({ ...event, account })) }
+  }
+
   async listCalendars(): Promise<GoogleAccountCalendars[]> {
     const accounts = await this.#connectedAccounts()
     return await Promise.all(
@@ -443,12 +478,20 @@ class GoogleCalendarServiceImpl implements GoogleCalendarService {
     )
   }
 
-  async moveEvent(event: GoogleCalendarEvent, span: TimeSpan): Promise<GoogleCalendarEvent> {
+  async moveEvent(
+    event: GoogleCalendarEvent,
+    span: TimeSpan,
+    notify = false,
+  ): Promise<GoogleCalendarEvent> {
     const token = await this.#writeToken(event.account)
     const calendar = encodeURIComponent(event.calendarId)
+    const params = new URLSearchParams({
+      fields: EVENT_ITEM_FIELDS,
+      sendUpdates: notify ? 'all' : 'none',
+    })
     const updated = await this.#sendJson(
       'PATCH',
-      `${GOOGLE_CALENDAR_API}/calendars/${calendar}/events/${encodeURIComponent(event.eventId)}?fields=${EVENT_ITEM_FIELDS}`,
+      `${GOOGLE_CALENDAR_API}/calendars/${calendar}/events/${encodeURIComponent(event.eventId)}?${params.toString()}`,
       token,
       eventTimesBody(span),
       eventSchema,
@@ -800,6 +843,7 @@ class GoogleCalendarServiceImpl implements GoogleCalendarService {
     token: string,
     calendar: GoogleCalendar,
     range: TimeSpan,
+    filters: Readonly<Record<string, string>> = {},
   ): Promise<GoogleCalendarEvent[]> {
     const items: GoogleApiEvent[] = []
     let pageToken: string | undefined
@@ -811,6 +855,7 @@ class GoogleCalendarServiceImpl implements GoogleCalendarService {
         singleEvents: 'true',
         maxResults: '250',
         fields: EVENT_FIELDS,
+        ...filters,
       })
       if (pageToken !== undefined) {
         params.set('pageToken', pageToken)

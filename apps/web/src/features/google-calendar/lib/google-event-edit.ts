@@ -785,19 +785,22 @@ function patch(
 /**
  * The calls that save `draft` over the event, for `scope` when it is an
  * occurrence of a series (a one-off ignores it). Empty when nothing changed.
+ * Guests hear about it with `notifyGuests`, else only when they are added,
+ * removed or answered.
  */
 export function planSave(
   details: GoogleEventDetails,
   original: EventDraft,
   draft: EventDraft,
   scope: EditScope,
+  notifyGuests = false,
 ): EventOperation[] {
   const changed = changedFields(original, draft)
   if (changed.size === 0) {
     return []
   }
   const { calendarId, event, series } = details
-  const sendUpdates = sendUpdatesFor(changed)
+  const sendUpdates = notifyGuests ? 'all' : sendUpdatesFor(changed)
   const moved = changed.has('calendarId')
   const moveTo = (eventId: string): EventOperation[] => {
     return moved
@@ -918,4 +921,13 @@ export function meetingLink(event: EventResource): { uri: string; label: string 
     return { uri: video.uri, label: name }
   }
   return event.hangoutLink === undefined ? null : { uri: event.hangoutLink, label: 'Google Meet' }
+}
+
+/**
+ * Whether saving `draft` reschedules an event that other people are on, which
+ * asks first.
+ */
+export function reschedulesGuests(original: EventDraft, draft: EventDraft): boolean {
+  const changed = changedFields(original, draft)
+  return TIME_KEYS.some((key) => changed.has(key)) && original.guests.some((guest) => !guest.self)
 }

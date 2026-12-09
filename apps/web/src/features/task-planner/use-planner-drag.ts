@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   PointerSensor,
   pointerWithin,
@@ -94,15 +94,41 @@ function isSameSchedule(left: TaskSchedule | null, right: TaskSchedule | null): 
 }
 
 /**
- * Scroll the calendar only when the pointer is right at its edge, and gently.
- * dnd-kit's default edge zone is a fifth of the scroller, more than a day
- * column, so a slow drag across the calendar or in from the list next to it
- * sent the weeks flying. Sideways, the zone now sits under the hours gutter
- * on the left and a sliver on the right.
+ * How far into the calendar from its left edge (the hours gutter and a bit)
+ * and its right edge holding a drag turns to the previous or next week.
  */
-const AUTO_SCROLL: AutoScrollOptions = {
-  threshold: { x: 0.04, y: 0.1 },
-  acceleration: 3,
+const PAGE_EDGE = { left: 68, right: 28 }
+/** How long a drag rests at an edge before each turn of the week. */
+const PAGE_DWELL_MS = 750
+
+interface Point {
+  readonly x: number
+  readonly y: number
+}
+
+function calendarScroller(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('[data-planner-scroller]')
+}
+
+function isInside(element: Element, point: Point): boolean {
+  const box = element.getBoundingClientRect()
+  return point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom
+}
+
+/**
+ * Which way a drag held at `point` asks the calendar to turn: -1 at the left
+ * edge, 1 at the right, 0 elsewhere or outside it.
+ */
+function edgeDirection(point: Point): -1 | 0 | 1 {
+  const scroller = calendarScroller()
+  if (scroller === null || !isInside(scroller, point)) {
+    return 0
+  }
+  const box = scroller.getBoundingClientRect()
+  if (point.x <= box.left + PAGE_EDGE.left) {
+    return -1
+  }
+  return point.x >= box.right - PAGE_EDGE.right ? 1 : 0
 }
 
 /** Where the pointer holds a card dragged in from the list. */
@@ -175,6 +201,11 @@ function isSameListPreview(left: ListDropPreview | null, right: ListDropPreview 
 export function usePlannerDrag(
   findTask: (taskKey: string) => PlannerTask | undefined,
   onDrop: (item: PlannerTask, source: DragSource, drop: PlannerDrop) => void,
+  /**
+   * Turn the calendar a week back or ahead, while a drag rests at its edge.
+   * It may decline, as when the week in view is still loading.
+   */
+  pageCalendar: (direction: -1 | 1) => void,
 ): PlannerDrag {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
   const columnsRef = useRef(new Map<string, HTMLElement>())
@@ -183,6 +214,58 @@ export function usePlannerDrag(
   const [cardWidth, setCardWidth] = useState(0)
   const [preview, setPreview] = useState<TaskSchedule | null>(null)
   const [listPreview, setListPreview] = useState<ListDropPreview | null>(null)
+  const pointerRef = useRef<Point | null>(null)
+  const pagingRef = useRef<{ direction: -1 | 1; timer: number } | null>(null)
+  const pageRef = useRef(pageCalendar)
+  useLayoutEffect(() => {
+    pageRef.current = pageCalendar
+  })
+
+  const stopPaging = useCallback(() => {
+    if (pagingRef.current !== null) {
+      window.clearInterval(pagingRef.current.timer)
+      pagingRef.current = null
+    }
+  }, [])
+  useEffect(() => stopPaging, [stopPaging])
+
+  // dnd-kit scrolls the calendar only up and down, and only while the pointer
+  // is over it: a pointer out over the list read as "past the left edge" and
+  // sent the weeks flying. Sideways, a drag resting at an edge turns one week
+  // at a time instead (see `follow`).
+  const autoScroll = useMemo<AutoScrollOptions>(
+    () => ({
+      threshold: { x: 0, y: 0.1 },
+      acceleration: 3,
+      canScroll: (element) => {
+        const pointer = pointerRef.current
+        if (!(element instanceof HTMLElement) || element.dataset['plannerScroller'] === undefined) {
+          return true
+        }
+        return pointer !== null && isInside(element, pointer)
+      },
+    }),
+    [],
+  )
+
+  const follow = (event: DragMoveEvent | DragStartEvent): void => {
+    const { activatorEvent } = event
+    if (!(activatorEvent instanceof PointerEvent)) {
+      return
+    }
+    const delta = 'delta' in event ? event.delta : { x: 0, y: 0 }
+    const pointer = { x: activatorEvent.clientX + delta.x, y: activatorEvent.clientY + delta.y }
+    pointerRef.current = pointer
+    const direction = edgeDirection(pointer)
+    if (direction === (pagingRef.current?.direction ?? 0)) {
+      return
+    }
+    stopPaging()
+    if (direction !== 0) {
+      const timer = window.setInterval(() => pageRef.current(direction), PAGE_DWELL_MS)
+      pagingRef.current = { direction, timer }
+    }
+  }
 
   const registerColumn = useCallback((date: string, element: HTMLElement | null) => {
     if (element === null) {
@@ -230,11 +313,13 @@ export function usePlannerDrag(
   )
 
   const reset = useCallback(() => {
+    stopPaging()
+    pointerRef.current = null
     setActive(null)
     setActiveSource(null)
     setPreview(null)
     setListPreview(null)
-  }, [])
+  }, [stopPaging])
 
   const updatePreview = (event: DragMoveEvent | DragOverEvent): void => {
     const drop =
@@ -249,7 +334,7 @@ export function usePlannerDrag(
 
   return {
     sensors,
-    autoScroll: AUTO_SCROLL,
+    autoScroll,
     collisionDetection: preferSmallTargets,
     active,
     activeSource,
@@ -262,10 +347,14 @@ export function usePlannerDrag(
       const parsed = parseDragId(event.active.id)
       setActive(parsed === null ? null : (findTask(parsed.taskKey) ?? null))
       setActiveSource(parsed?.source ?? null)
+      follow(event)
       const column = columnsRef.current.values().next().value
       setCardWidth(column === undefined ? 0 : column.getBoundingClientRect().width - 4)
     },
-    onDragMove: updatePreview,
+    onDragMove: (event) => {
+      follow(event)
+      updatePreview(event)
+    },
     // `over` changes after the move that caused it, so follow both events.
     onDragOver: updatePreview,
     onDragEnd: (event) => {

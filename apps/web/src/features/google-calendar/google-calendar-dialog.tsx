@@ -22,6 +22,7 @@ import {
 import type { GoogleOAuthClient } from './lib/google-oauth.ts'
 import { useCalendarVisibility } from './use-calendar-visibility.ts'
 import {
+  googleEventCache,
   useGoogleCalendarList,
   useGoogleCalendarService,
   useGoogleCalendarState,
@@ -160,7 +161,12 @@ export function GoogleCalendarDialog({ trigger }: GoogleCalendarDialogProps): Re
               account={account}
               calendars={calendarsOf(account.id)}
               disabled={action.pending}
-              onDisconnect={() => void action.run(() => service.disconnect(account.id))}
+              onDisconnect={() => {
+                void action.run(async () => {
+                  await service.disconnect(account.id)
+                  googleEventCache.clear()
+                })
+              }}
             />
           ))}
         </div>

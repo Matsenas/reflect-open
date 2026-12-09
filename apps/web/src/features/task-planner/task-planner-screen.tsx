@@ -34,6 +34,7 @@ import { usePlannerGroupDefinitions, usePlannerListOrder } from './use-planner-s
 import { WeekGrid, type WeekGridHandle } from './week-grid.tsx'
 import {
   GoogleEventDetails,
+  type EventTaskBinding,
   type GoogleEventDetailsHandle,
 } from '../google-calendar/google-event-details.tsx'
 
@@ -231,16 +232,32 @@ export function TaskPlannerScreen(): ReactElement {
       // A card dragged off the calendar into the list is unscheduled too; a
       // row moved to another list takes that list's tag. A row moved within
       // its own list only changes the order.
-      if (source === 'calendar' || item.groupId !== group.id) {
-        actions.place(item, {
-          groupTag: group.tag,
-          ...(source === 'calendar' ? { schedule: null } : {}),
-        })
+      if (source === 'calendar') {
+        actions.unschedule(item, item.groupId === group.id ? undefined : group.tag)
+      } else if (item.groupId !== group.id) {
+        actions.place(item, { groupTag: group.tag })
       }
     },
     [actions, groupsById, itemsByKey, listed, updateOrder],
   )
-  const drag = usePlannerDrag((taskKey) => itemsByKey.get(taskKey), onDrop)
+  const selectedTask = selection?.task
+  const taskBinding = useMemo<EventTaskBinding | undefined>(() => {
+    return selectedTask === undefined
+      ? selectedTask
+      : {
+          done: selectedTask.task.checked,
+          toggle: () => actions.toggle(selectedTask),
+          remove: () => actions.remove(selectedTask),
+          saved: ({ title, date, time }) => {
+            actions.place(selectedTask, { schedule: { date, time } }, title)
+          },
+        }
+  }, [actions, selectedTask])
+  const drag = usePlannerDrag(
+    (taskKey) => itemsByKey.get(taskKey),
+    onDrop,
+    (direction) => gridRef.current?.pageFromEdge(direction),
+  )
   const planner = useMemo<PlannerContextValue>(
     () => ({
       groups,
@@ -390,6 +407,7 @@ export function TaskPlannerScreen(): ReactElement {
               firstVisibleDay={firstVisibleDay}
               today={today}
               itemsByDate={itemsByDate}
+              tasksLoaded={open !== undefined && completed !== undefined}
               preview={drag.preview}
               registerColumn={drag.registerColumn}
               onOpen={openNote}
@@ -419,6 +437,7 @@ export function TaskPlannerScreen(): ReactElement {
           key={selection.key}
           ref={detailsRef}
           event={selection.event}
+          task={taskBinding}
           anchor={selection.anchor}
           onClose={() => {
             setSelection(null)

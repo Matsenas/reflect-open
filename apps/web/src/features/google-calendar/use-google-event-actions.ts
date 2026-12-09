@@ -20,7 +20,17 @@ export interface GoogleEventActions {
    * Move a timed event to `span`. The grid shows it there at once; a refusal
    * from Google puts it back and says why.
    */
-  readonly move: (event: GoogleCalendarEvent, span: TimeSpan) => void
+  readonly move: (event: GoogleCalendarEvent, span: TimeSpan, notify?: boolean) => void
+  /**
+   * Give an all-day event the days from `startDate` up to, not including,
+   * `endDate` (both `YYYY-MM-DD`). Shown at once, like a move.
+   */
+  readonly setAllDayDates: (
+    event: GoogleCalendarEvent,
+    startDate: string,
+    endDate: string,
+    notify: boolean,
+  ) => void
   /**
    * Create a timed event on the primary calendar.
    */
@@ -82,7 +92,7 @@ function createActions(
   queryClient: QueryClient,
 ): Omit<GoogleEventActions, 'canWrite'> {
   return {
-    move: (event, span) => {
+    move: (event, span, notify = false) => {
       editCachedEvents(queryClient, (events) => {
         return events.map((cached) => {
           return cached.id === event.id
@@ -90,7 +100,29 @@ function createActions(
             : cached
         })
       })
-      void runWrite(queryClient, 'Couldn’t move the event', () => service.moveEvent(event, span))
+      void runWrite(queryClient, 'Couldn’t move the event', () => {
+        return service.moveEvent(event, span, notify)
+      })
+    },
+    setAllDayDates: (event, startDate, endDate, notify) => {
+      const startsAt = new Date(`${startDate}T00:00:00`).getTime()
+      const endsAt = new Date(`${endDate}T00:00:00`).getTime()
+      editCachedEvents(queryClient, (events) => {
+        return events.map((cached) => {
+          return cached.id === event.id ? { ...cached, startsAt, endsAt } : cached
+        })
+      })
+      const operation: EventOperation = {
+        kind: 'patch',
+        calendarId: event.calendarId,
+        eventId: event.eventId,
+        body: { start: { date: startDate }, end: { date: endDate } },
+        sendUpdates: notify ? 'all' : 'none',
+        conference: false,
+      }
+      void runWrite(queryClient, 'Couldn’t change the event’s days', () => {
+        return service.applyEventOperations(event.account, [operation])
+      })
     },
     create: (title, span) => {
       const placeholder: GoogleCalendarEvent = {
@@ -107,6 +139,8 @@ function createActions(
         seriesId: null,
         done: false,
         location: null,
+        hasGuests: false,
+        taskNote: null,
         account: '',
       }
       editCachedEvents(queryClient, (events) => [...events, placeholder])

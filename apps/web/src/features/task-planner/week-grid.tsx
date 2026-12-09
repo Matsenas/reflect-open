@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -15,12 +14,13 @@ import { InlineAlert } from '@/components/inline-alert.tsx'
 import { cn } from '@/lib/utils.ts'
 import { useCalendarEnabled, useTimeFormat } from '@/providers/settings-provider.tsx'
 import { useDefaultCalendarColor, useGoogleEvents } from '../google-calendar/use-google-calendar.ts'
-import { AllDayCell } from './all-day-cell.tsx'
+import { AllDayLane } from './all-day-lane.tsx'
 import { DayColumn } from './day-column.tsx'
 import type { PlannerTask } from './lib/planner-task.ts'
 import type { TaskSchedule, TimeRange } from './lib/task-schedule.ts'
 import { formatMinutes, HOUR_HEIGHT, minutesToOffset } from './lib/week-layout.ts'
 import { useNowMinutes } from './use-now-minutes.ts'
+import { useTaskEventSync } from './use-task-event-sync.ts'
 
 /**
  * What the planner can ask of the calendar.
@@ -31,6 +31,12 @@ export interface WeekGridHandle {
    * it when it is far from the days loaded.
    */
   showWeek(date: string): void
+  /**
+   * Turn a week back or ahead for a drag resting at the calendar's edge;
+   * nothing while a scroll is under way or the week in view is still
+   * loading, so the calendar never runs ahead of its events.
+   */
+  pageFromEdge(direction: -1 | 1): void
 }
 
 interface WeekGridProps {
@@ -53,6 +59,8 @@ interface WeekGridProps {
    * Scheduled tasks (open and completed) by their date.
    */
   itemsByDate: ReadonlyMap<string, readonly PlannerTask[]>
+  /** Whether every note's tasks have been read. */
+  tasksLoaded: boolean
   /**
    * Where the task being dragged would land, while it is over the calendar.
    */
@@ -109,6 +117,7 @@ export function WeekGrid({
   firstVisibleDay,
   today,
   itemsByDate,
+  tasksLoaded,
   preview,
   registerColumn,
   onOpen,
@@ -124,18 +133,21 @@ export function WeekGrid({
   }, [range])
   const google = useGoogleEvents(days)
   const taskColor = useDefaultCalendarColor()
-  const [allDayHeights, setAllDayHeights] = useState<ReadonlyMap<string, number>>(() => new Map())
-  const measureAllDay = useCallback((date: string, height: number) => {
-    setAllDayHeights((current) => {
-      return current.get(date) === height ? current : new Map(current).set(date, height)
-    })
-  }, [])
-  // The lane fits the busiest day in view, not the busiest day loaded.
-  let allDayHeight = 0
-  for (let offset = 0; offset < DAYS_IN_VIEW; offset += 1) {
-    const height = allDayHeights.get(addDaysToIsoDate(firstVisibleDay, offset)) ?? 0
-    allDayHeight = Math.max(allDayHeight, height)
-  }
+  const taskEvents = useTaskEventSync(days, itemsByDate, tasksLoaded)
+  // Reflect's own events for tasks are drawn as the tasks themselves.
+  const shownEvents = useMemo(() => {
+    return google.events.filter((event) => event.taskNote === null)
+  }, [google.events])
+  const allDayTasks = useMemo(() => {
+    const byDate = new Map<string, readonly PlannerTask[]>()
+    for (const [date, items] of itemsByDate) {
+      byDate.set(
+        date,
+        items.filter((item) => item.schedule?.time === null),
+      )
+    }
+    return byDate
+  }, [itemsByDate])
   const nowMinutes = useNowMinutes()
   const scrollerRef = useRef<HTMLDivElement>(null)
   const firstNowRef = useRef(nowMinutes)
@@ -178,16 +190,24 @@ export function WeekGrid({
     }
   }
 
+  const showWeek = (date: string): void => {
+    const index = dayIndex(range, date)
+    if (index >= 0 && index + DAYS_IN_VIEW <= range.weeks * 7) {
+      pendingRef.current = { kind: 'day', date, smooth: true }
+      applyPending()
+    } else {
+      pendingRef.current = { kind: 'day', date, smooth: false }
+      setRange(rangeAround(date))
+    }
+  }
+
   useImperativeHandle(ref, () => ({
-    showWeek: (date) => {
-      const index = dayIndex(range, date)
-      if (index >= 0 && index + DAYS_IN_VIEW <= range.weeks * 7) {
-        pendingRef.current = { kind: 'day', date, smooth: true }
-        applyPending()
-      } else {
-        pendingRef.current = { kind: 'day', date, smooth: false }
-        setRange(rangeAround(date))
+    showWeek,
+    pageFromEdge: (direction) => {
+      if (google.loading || pendingRef.current !== null) {
+        return
       }
+      showWeek(addDaysToIsoDate(firstVisibleDay, direction * DAYS_IN_VIEW))
     },
   }))
 
@@ -239,6 +259,7 @@ export function WeekGrid({
       )}
       <div
         ref={scrollerRef}
+        data-planner-scroller
         onScroll={onScroll}
         style={{ scrollPaddingLeft: GUTTER_WIDTH }}
         className="min-h-0 min-w-0 flex-1 snap-x snap-mandatory overflow-auto"
@@ -269,21 +290,19 @@ export function WeekGrid({
               <div className="sticky left-0 z-10 bg-surface pr-1.5 pt-1.5 text-right text-2xs text-text-muted">
                 All day
               </div>
-              {days.map((date) => (
-                <AllDayCell
-                  key={date}
-                  date={date}
-                  items={(itemsByDate.get(date) ?? NO_ITEMS).filter(
-                    (item) => item.schedule?.time === null,
-                  )}
-                  googleEvents={google.events}
+              <div style={{ gridColumn: '2 / -1' }}>
+                <AllDayLane
+                  days={days}
+                  dayWidth={dayWidth}
+                  firstVisibleDay={firstVisibleDay}
+                  tasksByDate={allDayTasks}
+                  googleEvents={shownEvents}
                   taskColor={taskColor}
-                  contentHeight={allDayHeight}
-                  onMeasure={measureAllDay}
-                  isPreview={preview !== null && preview.date === date && preview.time === null}
+                  previewDate={preview !== null && preview.time === null ? preview.date : null}
+                  taskEvents={taskEvents}
                   onOpen={onOpen}
                 />
-              ))}
+              </div>
             </div>
           </div>
           <div className="grid" style={columns}>
@@ -310,7 +329,8 @@ export function WeekGrid({
                 items={(itemsByDate.get(date) ?? NO_ITEMS).filter(
                   (item) => item.schedule?.time !== null,
                 )}
-                googleEvents={google.events}
+                googleEvents={shownEvents}
+                taskEvents={taskEvents}
                 taskColor={taskColor}
                 preview={preview !== null && preview.date === date ? preview.time : null}
                 timeFormat={timeFormat}

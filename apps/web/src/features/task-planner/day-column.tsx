@@ -3,7 +3,12 @@ import { useDroppable } from '@dnd-kit/core'
 import { useDayEvents } from '@/lib/use-calendar.ts'
 import { cn } from '@/lib/utils.ts'
 import { GoogleEventBlock } from '../google-calendar/google-event-block.tsx'
-import { timeOnDay, type GoogleCalendarEvent } from '../google-calendar/lib/google-events.ts'
+import { GuestChangeDialog } from '../google-calendar/guest-change-dialog.tsx'
+import {
+  timeOnDay,
+  type GoogleCalendarEvent,
+  type TimeSpan,
+} from '../google-calendar/lib/google-events.ts'
 import { NewGoogleEventDraft } from '../google-calendar/new-google-event-draft.tsx'
 import { useGoogleEventActions } from '../google-calendar/use-google-event-actions.ts'
 import { CalendarEventBlock } from './calendar-event-block.tsx'
@@ -43,6 +48,8 @@ interface DayColumnProps {
   preview: TimeRange | null
   /** The colour tasks are drawn in: the default calendar's. */
   taskColor: string
+  /** The Google event behind each task that has one, by task key. */
+  taskEvents: ReadonlyMap<string, GoogleCalendarEvent>
   timeFormat: '12h' | '24h'
   registerColumn: (date: string, element: HTMLElement | null) => void
   onOpen: (item: PlannerTask, openInNewWindow: boolean) => void
@@ -64,6 +71,7 @@ export function DayColumn({
   googleEvents,
   preview,
   taskColor,
+  taskEvents,
   timeFormat,
   registerColumn,
   onOpen,
@@ -83,6 +91,11 @@ export function DayColumn({
   const googleActions = useGoogleEventActions()
   const { selectedKey, select } = usePlanner()
   const [draft, setDraft] = useState<TimeRange | null>(null)
+  // A move of an event with guests waits here until the user confirms it.
+  const [pendingMove, setPendingMove] = useState<{
+    event: GoogleCalendarEvent
+    span: TimeSpan
+  } | null>(null)
   const googleBlocks = useMemo(() => {
     return googleEvents.flatMap((event) => {
       const time = event.allDay ? null : rangeOnDay(event.startsAt, event.endsAt, date)
@@ -163,10 +176,15 @@ export function DayColumn({
           color={block.event.color}
           editable={googleActions.canWrite && block.movable}
           onChange={(targetDate, time) => {
-            googleActions.move(block.event, {
+            const span = {
               start: timeOnDay(targetDate, time.start),
               end: timeOnDay(targetDate, time.end),
-            })
+            }
+            if (block.event.hasGuests) {
+              setPendingMove({ event: block.event, span })
+            } else {
+              googleActions.move(block.event, span)
+            }
           }}
           selected={selectedKey === block.id}
           done={block.event.done}
@@ -184,6 +202,16 @@ export function DayColumn({
           }}
         />
       ))}
+      {pendingMove === null ? null : (
+        <GuestChangeDialog
+          title={pendingMove.event.title}
+          onCancel={() => setPendingMove(null)}
+          onConfirm={(notify) => {
+            googleActions.move(pendingMove.event, pendingMove.span, notify)
+            setPendingMove(null)
+          }}
+        />
+      )}
       {draft === null ? null : (
         <NewGoogleEventDraft
           time={draft}
@@ -206,6 +234,7 @@ export function DayColumn({
               item={item}
               time={time}
               lane={lanes.get(item.key) ?? FULL_LANE}
+              event={taskEvents.get(item.key)}
               timeFormat={timeFormat}
               onOpen={onOpen}
               onResize={onResize}

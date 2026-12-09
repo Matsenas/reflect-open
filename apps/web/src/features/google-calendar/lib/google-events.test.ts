@@ -72,6 +72,8 @@ describe('toGoogleCalendarEvent', () => {
       seriesId: null,
       done: false,
       location: null,
+      hasGuests: false,
+      taskNote: null,
       account: '',
     })
   })
@@ -163,6 +165,8 @@ describe('mergeCalendarEvents', () => {
       seriesId: null,
       done: false,
       location: null,
+      hasGuests: false,
+      taskNote: null,
       account: '',
     })
     const merged = mergeCalendarEvents([

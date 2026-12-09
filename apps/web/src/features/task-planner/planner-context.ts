@@ -22,6 +22,11 @@ export interface PlannerSelection {
    */
   readonly event?: GoogleCalendarEvent | undefined
   readonly anchor?: Element | undefined
+  /**
+   * The task behind `event`, when the event is the one Reflect keeps for a
+   * planner task: the details panel edits the task through it.
+   */
+  readonly task?: PlannerTask | undefined
 }
 
 /**

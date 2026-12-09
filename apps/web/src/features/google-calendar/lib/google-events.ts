@@ -60,6 +60,13 @@ export const eventSchema = z.object({
  */
 export const DONE_PROPERTY = 'reflectDone'
 
+/**
+ * The private properties that mark an event Reflect made for a planner task,
+ * and name the note the task sits in.
+ */
+export const TASK_PROPERTY = 'reflectTask'
+export const TASK_NOTE_PROPERTY = 'reflectNote'
+
 export const eventListSchema = z.object({
   items: z.array(eventSchema).default([]),
   nextPageToken: z.string().optional(),
@@ -129,7 +136,35 @@ export interface GoogleCalendarEvent {
   readonly done: boolean
   /** Where it takes place, as typed in Google Calendar; null when unset. */
   readonly location: string | null
+  /** Whether people other than the user are invited. */
+  readonly hasGuests: boolean
+  /**
+   * For an event Reflect made for a planner task, the path of the note the
+   * task sat in when it was last synced; null for every other event.
+   */
+  readonly taskNote: string | null
 }
+
+/**
+ * A {@link GoogleCalendarEvent} as stored in the local cache.
+ */
+export const googleCalendarEventSchema = z.object({
+  id: z.string(),
+  calendarId: z.string(),
+  account: z.string(),
+  eventId: z.string(),
+  title: z.string(),
+  startsAt: z.number(),
+  endsAt: z.number(),
+  allDay: z.boolean(),
+  color: z.string().nullable(),
+  editable: z.boolean(),
+  seriesId: z.string().nullable(),
+  done: z.boolean(),
+  location: z.string().nullable(),
+  hasGuests: z.boolean(),
+  taskNote: z.string().nullable(),
+}) satisfies z.ZodType<GoogleCalendarEvent>
 
 /**
  * The calendars to show: the ones ticked in Google Calendar's own sidebar, so
@@ -227,6 +262,11 @@ export function toGoogleCalendarEvent(
     seriesId: event.recurringEventId ?? null,
     done: event.extendedProperties?.private?.[DONE_PROPERTY] === 'true',
     location: event.location?.trim() || null,
+    hasGuests: (event.attendees ?? []).some((attendee) => attendee.self !== true),
+    taskNote:
+      event.extendedProperties?.private?.[TASK_PROPERTY] === '1'
+        ? (event.extendedProperties.private[TASK_NOTE_PROPERTY] ?? '')
+        : null,
     ...interval,
   }
 }

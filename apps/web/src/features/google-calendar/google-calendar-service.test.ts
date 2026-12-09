@@ -370,6 +370,8 @@ describe('writes', () => {
     seriesId: null,
     done: false,
     location: null,
+    hasGuests: false,
+    taskNote: null,
     account: 'me@example.com',
   }
   const span = {
@@ -404,7 +406,7 @@ describe('writes', () => {
       start: { dateTime: '2026-11-17T13:00:00.000Z' },
       end: { dateTime: '2026-11-17T14:00:00.000Z' },
     })
-    expect(request?.url).not.toContain('sendUpdates')
+    expect(new URL(request?.url ?? '').searchParams.get('sendUpdates')).toBe('none')
   })
 
   it('deletes an event from its own calendar', async () => {
