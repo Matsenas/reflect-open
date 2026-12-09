@@ -36,7 +36,7 @@ function AllDayChip({ item, onToggle, onOpen }: AllDayChipProps): ReactElement {
       title={item.task.noteTitle}
       className={cn(
         PLANNER_CARD_CLASS_NAME,
-        'touch-none py-0.5 pr-1.5 pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+        'touch-none py-0.5 pr-1.5 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
         item.task.checked ? 'cursor-default' : 'cursor-grab',
         isDragging && 'opacity-40',
       )}

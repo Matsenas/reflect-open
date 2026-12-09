@@ -25,8 +25,8 @@ interface PlannerGroupSectionProps {
 }
 
 /**
- * One list in the todo panel: a collapsible header with the list's colour
- * ring, name and open count, over its todos. The whole section is a drop
+ * One list in the todo panel: a header with the list's colour ring, name,
+ * open count and a collapse toggle after the count, over its todos. The whole section is a drop
  * zone: a todo dropped here joins the list, and comes off the calendar when
  * it was dragged from there.
  */
@@ -51,16 +51,7 @@ export function PlannerGroupSection({
         isOver && 'bg-[color-mix(in_oklab,var(--group-color)_10%,transparent)]',
       )}
     >
-      <div className="flex h-9 items-center gap-1 pr-2">
-        <button
-          type="button"
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? `Expand ${group.label}` : `Collapse ${group.label}`}
-          onClick={() => setCollapsed(!collapsed)}
-          className="flex size-6 flex-none items-center justify-center rounded-md text-text-muted outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring/50"
-        >
-          <Chevron aria-hidden className="size-3.5" />
-        </button>
+      <div className="flex h-9 items-center gap-1 pr-2 pl-1">
         <GroupColorMenu
           group={group}
           onColorChange={(color) => onColorChange(group, color)}
@@ -70,9 +61,18 @@ export function PlannerGroupSection({
           <span className="truncate">{group.label}</span>
           <span className="flex-none font-normal tabular-nums text-text-muted">{count}</span>
         </h3>
+        <button
+          type="button"
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? `Expand ${group.label}` : `Collapse ${group.label}`}
+          onClick={() => setCollapsed(!collapsed)}
+          className="flex size-5 flex-none items-center justify-center rounded-md text-text-muted outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <Chevron aria-hidden className="size-3.5" />
+        </button>
       </div>
       {collapsed ? null : (
-        <div className="flex flex-col pl-6">
+        <div className="flex flex-col pl-1">
           {items.map((item) => (
             <PlannerTaskRow key={item.key} item={item} />
           ))}

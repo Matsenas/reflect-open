@@ -75,7 +75,7 @@ export function CalendarTaskBlock({
       }}
       className={cn(
         PLANNER_CARD_CLASS_NAME,
-        'absolute z-10 touch-none overflow-hidden py-0.5 pr-1.5 pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+        'absolute z-10 touch-none overflow-hidden py-0.5 pr-1.5 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
         item.task.checked ? 'cursor-default' : 'cursor-grab',
         isDragging && 'opacity-40',
         resized !== null && 'z-20 shadow-md',

@@ -317,7 +317,7 @@ export function TaskPlannerScreen(): ReactElement {
             {drag.active === null ? null : (
               <div
                 style={groupColorStyle(colorOf(drag.active.groupId))}
-                className={`${PLANNER_CARD_CLASS_NAME} cursor-grabbing py-1 pr-2 pl-3 shadow-md`}
+                className={`${PLANNER_CARD_CLASS_NAME} cursor-grabbing py-1 pr-2 pl-3.5 shadow-md`}
               >
                 <PlannerTaskContent item={drag.active} />
               </div>
