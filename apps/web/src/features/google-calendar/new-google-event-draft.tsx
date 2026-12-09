@@ -1,4 +1,5 @@
 import { useState, type ReactElement } from 'react'
+import { focusWithoutScrolling } from '@/lib/focus-without-scrolling.ts'
 import type { TimeRange } from '../task-planner/lib/task-schedule.ts'
 import { formatMinutes, minutesToOffset } from '../task-planner/lib/week-layout.ts'
 
@@ -32,7 +33,8 @@ export function NewGoogleEventDraft({
       className="absolute inset-x-0.5 z-30 overflow-hidden rounded-md border border-accent bg-surface px-1.5 py-0.5 text-xs leading-5 shadow-md"
     >
       <input
-        autoFocus
+        // Focused without scrolling: the calendar must not move under it.
+        ref={focusWithoutScrolling}
         value={title}
         aria-label="New Google Calendar event"
         placeholder="New event"

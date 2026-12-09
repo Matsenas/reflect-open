@@ -95,7 +95,34 @@ interface DayRange {
  */
 type PendingScroll =
   | { readonly kind: 'shift'; readonly days: number }
-  | { readonly kind: 'day'; readonly date: string; readonly smooth: boolean }
+  | {
+      readonly kind: 'day'
+      readonly date: string
+      readonly smooth: boolean
+      /** Days added before the old first day, to make up for first. */
+      readonly shift?: number
+    }
+
+/** A week this far from the loaded days is glided to; further ones are jumped to. */
+const MAX_GLIDE_WEEKS = 8
+/** How long after the user's last wheel or key the calendar may still move (snapping, momentum). */
+const USER_SCROLL_MS = 700
+/** How long a smooth scroll of ours may take. */
+const OWN_SMOOTH_SCROLL_MS = 1200
+/** The keys that scroll a view. */
+const SCROLL_KEYS = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'PageUp',
+  'PageDown',
+  'Home',
+  'End',
+  ' ',
+])
+/** How far a pressed pointer must move to count as a drag. */
+const DRAG_DISTANCE = 4
 
 /** The hour axis: one column of labels per zone in {@link AXIS_ZONES}. */
 const GUTTER_WIDTH = 88
@@ -192,8 +219,72 @@ export function WeekGrid({
   const [dayWidth, setDayWidth] = useState(0)
   const pendingRef = useRef<PendingScroll | null>({ kind: 'day', date: initialWeek, smooth: false })
   const reportedRef = useRef<string | null>(null)
+  const dayWidthRef = useRef(0)
+
+  // The calendar only moves when the user scrolls it, or when Reflect means
+  // to (a week picked, the days around it loaded). Any other scroll, such as
+  // a field focusing or a layout snapping, is undone before it shows.
+  const viewRef = useRef<{ left: number; top: number } | null>(null)
+  const intentUntilRef = useRef(0)
+  const pressRef = useRef<{ x: number; y: number; dragging: boolean } | null>(null)
+  const allowScroll = (ms: number): void => {
+    intentUntilRef.current = Math.max(intentUntilRef.current, performance.now() + ms)
+  }
+  useEffect(() => {
+    const down = (event: globalThis.PointerEvent): void => {
+      const scroller = scrollerRef.current
+      // A press on the calendar's own scrollbars scrolls it.
+      const onScrollbar =
+        scroller !== null &&
+        event.target === scroller &&
+        (event.offsetX > scroller.clientWidth || event.offsetY > scroller.clientHeight)
+      pressRef.current = { x: event.clientX, y: event.clientY, dragging: onScrollbar }
+    }
+    const move = (event: globalThis.PointerEvent): void => {
+      const press = pressRef.current
+      if (
+        press !== null &&
+        !press.dragging &&
+        Math.hypot(event.clientX - press.x, event.clientY - press.y) > DRAG_DISTANCE
+      ) {
+        pressRef.current = { ...press, dragging: true }
+      }
+    }
+    const up = (): void => {
+      if (pressRef.current?.dragging === true) {
+        allowScroll(USER_SCROLL_MS)
+      }
+      pressRef.current = null
+    }
+    window.addEventListener('pointerdown', down, { capture: true })
+    window.addEventListener('pointermove', move, { capture: true })
+    window.addEventListener('pointerup', up, { capture: true })
+    window.addEventListener('pointercancel', up, { capture: true })
+    return () => {
+      window.removeEventListener('pointerdown', down, { capture: true })
+      window.removeEventListener('pointermove', move, { capture: true })
+      window.removeEventListener('pointerup', up, { capture: true })
+      window.removeEventListener('pointercancel', up, { capture: true })
+    }
+  }, [])
+  const keepView = (scroller: HTMLDivElement): boolean => {
+    const view = viewRef.current
+    const intended =
+      pressRef.current?.dragging === true || performance.now() < intentUntilRef.current
+    if (
+      !intended &&
+      view !== null &&
+      (Math.abs(scroller.scrollLeft - view.left) > 1 || Math.abs(scroller.scrollTop - view.top) > 1)
+    ) {
+      scroller.scrollTo({ left: view.left, top: view.top, behavior: 'instant' })
+      return true
+    }
+    viewRef.current = { left: scroller.scrollLeft, top: scroller.scrollTop }
+    return false
+  }
 
   useLayoutEffect(() => {
+    allowScroll(100)
     scrollerRef.current?.scrollTo({ top: minutesToOffset(Math.max(firstNowRef.current - 120, 0)) })
   }, [])
 
@@ -203,7 +294,17 @@ export function WeekGrid({
       return
     }
     const measure = (): void => {
-      setDayWidth(Math.max((scroller.clientWidth - GUTTER_WIDTH) / DAYS_IN_VIEW, 0))
+      const width = Math.max((scroller.clientWidth - GUTTER_WIDTH) / DAYS_IN_VIEW, 0)
+      if (width === dayWidthRef.current) {
+        return
+      }
+      // Wider or narrower days keep the same first day in view.
+      const first = reportedRef.current
+      if (first !== null && pendingRef.current === null) {
+        pendingRef.current = { kind: 'day', date: first, smooth: false }
+      }
+      dayWidthRef.current = width
+      setDayWidth(width)
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -218,9 +319,15 @@ export function WeekGrid({
       return
     }
     pendingRef.current = null
-    if (pending.kind === 'shift') {
-      scroller.scrollLeft += pending.days * dayWidth
-    } else {
+    // Days added before the first keep the view where it was, unseen.
+    const shift = pending.kind === 'shift' ? pending.days : (pending.shift ?? 0)
+    if (shift !== 0) {
+      allowScroll(100)
+      scroller.scrollLeft += shift * dayWidth
+      viewRef.current = { left: scroller.scrollLeft, top: scroller.scrollTop }
+    }
+    if (pending.kind === 'day') {
+      allowScroll(pending.smooth ? OWN_SMOOTH_SCROLL_MS : 100)
       scroller.scrollTo({
         left: dayIndex(range, pending.date) * dayWidth,
         behavior: pending.smooth ? 'smooth' : 'instant',
@@ -228,11 +335,24 @@ export function WeekGrid({
     }
   }
 
+  // A week in view or near it is glided to, loading the weeks on the way;
+  // only one far off is jumped to.
   const showWeek = (date: string): void => {
     const index = dayIndex(range, date)
-    if (index >= 0 && index + DAYS_IN_VIEW <= range.weeks * 7) {
+    const total = range.weeks * 7
+    if (index >= 0 && index + DAYS_IN_VIEW <= total) {
       pendingRef.current = { kind: 'day', date, smooth: true }
       applyPending()
+      return
+    }
+    const before = index < 7 ? Math.ceil((7 - index) / 7) : 0
+    const after = index + 14 > total ? Math.ceil((index + 14 - total) / 7) : 0
+    if (before + after <= MAX_GLIDE_WEEKS) {
+      pendingRef.current = { kind: 'day', date, smooth: true, shift: before * 7 }
+      setRange((current) => ({
+        start: addDaysToIsoDate(current.start, -7 * before),
+        weeks: current.weeks + before + after,
+      }))
     } else {
       pendingRef.current = { kind: 'day', date, smooth: false }
       setRange(rangeAround(date))
@@ -255,7 +375,7 @@ export function WeekGrid({
 
   const onScroll = (): void => {
     const scroller = scrollerRef.current
-    if (scroller === null || dayWidth === 0) {
+    if (scroller === null || dayWidth === 0 || keepView(scroller)) {
       return
     }
     const first = days[Math.min(Math.round(scroller.scrollLeft / dayWidth), days.length - 1)]
@@ -304,6 +424,13 @@ export function WeekGrid({
         ref={scrollerRef}
         data-planner-scroller
         onScroll={onScroll}
+        onWheel={() => allowScroll(USER_SCROLL_MS)}
+        onKeyDown={(event) => {
+          if (SCROLL_KEYS.has(event.key)) {
+            allowScroll(USER_SCROLL_MS)
+          }
+        }}
+        onTouchMove={() => allowScroll(USER_SCROLL_MS)}
         style={{ scrollPaddingLeft: GUTTER_WIDTH }}
         className="min-h-0 min-w-0 flex-1 snap-x snap-mandatory overflow-auto"
       >

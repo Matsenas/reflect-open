@@ -1,4 +1,5 @@
 import { useState, type ReactElement } from 'react'
+import { focusWithoutScrolling } from '@/lib/focus-without-scrolling.ts'
 import { NewGoogleEventDraft } from '../google-calendar/new-google-event-draft.tsx'
 import type { TimeRange } from './lib/task-schedule.ts'
 import { formatMinutes, HOUR_HEIGHT, minutesToOffset } from './lib/week-layout.ts'
@@ -80,7 +81,8 @@ export function AllDayEventOverlay({
     >
       {editing ? (
         <input
-          autoFocus
+          // Focused without scrolling: the calendar must not move under it.
+          ref={focusWithoutScrolling}
           value={title}
           aria-label="New all-day Google Calendar event"
           placeholder="New all-day event"
