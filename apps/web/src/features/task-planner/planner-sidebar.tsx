@@ -1,4 +1,7 @@
-import type { ReactElement, RefObject } from 'react'
+import { useRef, useState, type ReactElement, type RefObject } from 'react'
+import { cn } from '@/lib/utils.ts'
+import { SidebarResizer } from './sidebar-resizer.tsx'
+import { clampSidebarWidth, usePlannerSidebarWidth } from './use-planner-settings.ts'
 import { Asterisk } from 'lucide-react'
 import { DisplayMenu } from './display-menu.tsx'
 import { GroupRing } from './group-ring.tsx'
@@ -51,6 +54,9 @@ export function PlannerSidebar({
   onRemoveGroup,
   onCreateGroup,
 }: PlannerSidebarProps): ReactElement {
+  const asideRef = useRef<HTMLElement>(null)
+  const [storedWidth, setStoredWidth] = usePlannerSidebarWidth()
+  const [dragWidth, setDragWidth] = useState<number | null>(null)
   const { groups, setExpandedKey } = usePlanner()
   const current = groups.find((group) => group.id === tab)
   const shown = groups.filter((group) => {
@@ -59,11 +65,26 @@ export function PlannerSidebar({
     }
     return displayControl.display.emptyLists || (listed.get(group.id)?.length ?? 0) > 0
   })
+  const shownWidth =
+    dragWidth ?? (storedWidth === null ? null : clampSidebarWidth(storedWidth, window.innerWidth))
   return (
     <aside
+      ref={asideRef}
       aria-label="Todos"
-      className="flex w-80 flex-none flex-col border-r border-border xl:w-96"
+      style={shownWidth === null ? undefined : { width: shownWidth }}
+      className={cn(
+        'relative flex flex-none flex-col border-r border-border',
+        shownWidth === null && 'w-80 xl:w-96',
+      )}
     >
+      <SidebarResizer
+        width={() => asideRef.current?.getBoundingClientRect().width ?? 320}
+        onResize={setDragWidth}
+        onCommit={(width) => {
+          setStoredWidth(width)
+          setDragWidth(null)
+        }}
+      />
       <PlannerTabs
         groups={groups}
         counts={counts}

@@ -28,6 +28,7 @@ import { useDragToCreate } from './use-drag-to-create.ts'
 import { AllDayEventOverlay, TimedEventOverlay } from './new-event-overlay.tsx'
 import { useGoogleEventActions } from '../google-calendar/use-google-event-actions.ts'
 import { AXIS_ZONES, zoneTimeLabel } from './lib/axis-zones.ts'
+import { ZoneTag } from './zone-tag.tsx'
 
 /**
  * What the planner can ask of the calendar.
@@ -476,7 +477,11 @@ export function WeekGrid({
         <div style={{ width: GUTTER_WIDTH + days.length * dayWidth }}>
           <div className="sticky top-0 z-40 border-b border-border bg-surface">
             <div className="grid" style={columns}>
-              <div className="sticky left-0 z-10 bg-surface" />
+              <div className="sticky left-0 z-30 flex items-center bg-surface text-2xs text-text-muted">
+                {AXIS_ZONES.map((zone) => (
+                  <ZoneTag key={zone.code} zone={zone} />
+                ))}
+              </div>
               {days.map((date) => (
                 <div
                   key={date}
@@ -496,22 +501,8 @@ export function WeekGrid({
               ))}
             </div>
             <div className="grid" style={columns}>
-              <div className="sticky left-0 z-30 flex flex-col justify-between bg-surface pt-1.5 text-2xs text-text-muted">
-                <span className="pr-1.5 text-right">All day</span>
-                <div className="flex pb-1">
-                  {AXIS_ZONES.map((zone) => (
-                    <span
-                      key={zone.code}
-                      title={zone.name}
-                      className="flex flex-1 flex-col items-center leading-tight"
-                    >
-                      <span className="font-medium">{zone.code}</span>
-                      <span aria-hidden className="text-sm leading-none">
-                        {zone.flag}
-                      </span>
-                    </span>
-                  ))}
-                </div>
+              <div className="sticky left-0 z-30 bg-surface pl-2 pt-1.5 text-left text-2xs text-text-muted">
+                All day
               </div>
               {/* Clipped below: rows of days scrolled out of view, which the
                   lane no longer makes room for, must not spill over the hours.

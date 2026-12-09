@@ -100,3 +100,37 @@ export function usePlannerListOrder(): PlannerListOrder {
   )
   return { order, updateOrder }
 }
+
+const SIDEBAR_WIDTH_KEY = 'taskPlannerSidebarWidth'
+
+/** The narrowest and widest the todo list may be dragged to, in pixels. */
+export const SIDEBAR_MIN_WIDTH = 240
+export const SIDEBAR_MAX_WIDTH = 640
+
+/** `width` within the list's limits, and never more than half the window. */
+export function clampSidebarWidth(width: number, windowWidth: number): number {
+  const max = Math.max(Math.min(SIDEBAR_MAX_WIDTH, windowWidth / 2), SIDEBAR_MIN_WIDTH)
+  return Math.round(Math.min(Math.max(width, SIDEBAR_MIN_WIDTH), max))
+}
+
+function selectSidebarWidth(settings: Settings): unknown {
+  return settings[SIDEBAR_WIDTH_KEY]
+}
+
+/**
+ * The width the user dragged the todo list to, or null for the default; and
+ * its setter, where null goes back to the default.
+ */
+export function usePlannerSidebarWidth(): readonly [number | null, (width: number | null) => void] {
+  const settingsService = useSettingsService()
+  const updateSettingsWith = settingsService.updateWith
+  const stored = useSelector(settingsService, selectSidebarWidth)
+  const width = typeof stored === 'number' && Number.isFinite(stored) ? stored : null
+  const setWidth = useCallback(
+    (next: number | null) => {
+      updateSettingsWith(() => ({ [SIDEBAR_WIDTH_KEY]: next }))
+    },
+    [updateSettingsWith],
+  )
+  return [width, setWidth]
+}
