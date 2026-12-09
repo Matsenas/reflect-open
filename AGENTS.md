@@ -286,8 +286,12 @@ workflow above wherever they conflict.
   opened weekly by a cloud routine. Merge it with **Create a merge commit** —
   never squash or rebase it, which rewrites upstream history and makes every
   later sync conflict.
-- Squash-merge the fork's own feature PRs so each feature is one commit that
-  can be cherry-picked onto `upstream/master` and offered upstream.
+- Squash-merge the fork's own feature PRs so each feature is one commit on
+  `master`, easy to find or revert, and its conventional PR title drives the
+  version bump and changelog. Before squashing, check that the PR's diff
+  against `master` holds only fork changes: if its branch merged an upstream
+  sync that `master` lacks, merge that sync into `master` first (with a merge
+  commit), or squashing turns upstream's commits into a fork commit.
 - Never rebase or force-push `master`. Never use GitHub's *Sync fork →
   Discard commits*.
 - Open fork PRs against `Matsenas/reflect-open` `master`. Open PRs against
