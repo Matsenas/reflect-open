@@ -19,7 +19,7 @@ import { AllDayLane } from './all-day-lane.tsx'
 import { DayColumn } from './day-column.tsx'
 import type { PlannerTask } from './lib/planner-task.ts'
 import type { TaskSchedule, TimeRange } from './lib/task-schedule.ts'
-import { HOUR_HEIGHT, minutesToOffset } from './lib/week-layout.ts'
+import { GUTTER_WIDTH, HOUR_HEIGHT, minutesToOffset } from './lib/week-layout.ts'
 import { timeOnDay, type GoogleCalendarEvent } from '../google-calendar/lib/google-events.ts'
 import { eventTimeOfDay } from './lib/task-event-sync.ts'
 import { useNowMinutes } from './use-now-minutes.ts'
@@ -40,11 +40,11 @@ export interface WeekGridHandle {
    */
   showWeek(date: string): void
   /**
-   * Turn a week back or ahead for a drag resting at the calendar's edge;
-   * nothing while a scroll is under way or the week in view is still
-   * loading, so the calendar never runs ahead of its events.
+   * Glide a day back or ahead for a drag resting at the calendar's edge;
+   * nothing while the days in view are still loading, so the calendar never
+   * runs ahead of its events. 0 stops a glide where it is.
    */
-  pageFromEdge(direction: -1 | 1): void
+  pageFromEdge(direction: -1 | 0 | 1): void
 }
 
 interface WeekGridProps {
@@ -130,8 +130,6 @@ const SCROLL_KEYS = new Set([
 /** How far a pressed pointer must move to count as a drag. */
 const DRAG_DISTANCE = 4
 
-/** The hour axis: one column of labels per zone in {@link AXIS_ZONES}. */
-const GUTTER_WIDTH = 88
 /** Weeks kept loaded on each side of the one in view. */
 const PRELOAD_WEEKS = 1
 /** How close to an end, in days, scrolling adds another week there. */
@@ -365,13 +363,37 @@ export function WeekGrid({
     }
   }
 
+  const edgeTargetRef = useRef<string | null>(null)
   useImperativeHandle(ref, () => ({
-    showWeek,
+    showWeek: (date) => {
+      edgeTargetRef.current = null
+      showWeek(date)
+    },
     pageFromEdge: (direction) => {
+      const scroller = scrollerRef.current
+      if (scroller === null || dayWidth === 0) {
+        return
+      }
+      if (direction === 0) {
+        edgeTargetRef.current = null
+        allowScroll(100)
+        scroller.scrollTo({ left: scroller.scrollLeft, behavior: 'instant' })
+        return
+      }
       if (google.loading || pendingRef.current !== null) {
         return
       }
-      showWeek(addDaysToIsoDate(firstVisibleDay, direction * DAYS_IN_VIEW))
+      // One day on from the day the last step was gliding to, not from
+      // wherever the glide has got to.
+      const from =
+        edgeTargetRef.current ??
+        days[Math.min(Math.round(scroller.scrollLeft / dayWidth), days.length - 1)]
+      if (from === undefined) {
+        return
+      }
+      const target = addDaysToIsoDate(from, direction)
+      edgeTargetRef.current = target
+      showWeek(target)
     },
   }))
 

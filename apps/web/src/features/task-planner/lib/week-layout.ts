@@ -5,6 +5,9 @@ import { MINUTES_PER_DAY, type TimeRange } from './task-schedule.ts'
  * Pixels per hour of the time grid.
  */
 export const HOUR_HEIGHT = 48
+
+/** The width of the hour axis left of the first day: two zones' labels. */
+export const GUTTER_WIDTH = 88
 /**
  * The step a dragged or resized block snaps to.
  */

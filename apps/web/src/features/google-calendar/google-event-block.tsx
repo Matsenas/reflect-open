@@ -25,6 +25,8 @@ interface GoogleEventBlockProps {
   editable: boolean
   /** The block was dropped on `date` at `time`, or resized to it. */
   onChange: (date: string, time: TimeRange) => void
+  /** The block was dropped on `date` in the all-day lane. */
+  onAllDay: (date: string) => void
   /** Whether the block is the planner's selected item. */
   selected: boolean
   /** The block was clicked. */
@@ -46,6 +48,8 @@ interface Gesture {
   readonly time: TimeRange
   /** How far the target day column is from this one, in pixels. */
   readonly shiftX: number
+  /** Held over the all-day lane: the day it would become all-day on. */
+  readonly allDay: boolean
 }
 
 const MIN_BLOCK_HEIGHT = 18
@@ -55,6 +59,24 @@ const DRAG_THRESHOLD = 4
 function columnOf(element: Element): HTMLElement | null {
   const column = element.closest('[data-planner-column]')
   return column instanceof HTMLElement ? column : null
+}
+
+/** Whether the pointer is over the all-day lane above the hours. */
+function isOverAllDayLane(x: number, y: number): boolean {
+  return document.elementsFromPoint(x, y).some((element) => {
+    return element.closest('[data-all-day-lane]') !== null
+  })
+}
+
+/** The day column under `x`, whatever the height. */
+function columnAtX(x: number): HTMLElement | null {
+  for (const element of document.querySelectorAll<HTMLElement>('[data-planner-column]')) {
+    const box = element.getBoundingClientRect()
+    if (x >= box.left && x < box.right) {
+      return element
+    }
+  }
+  return null
 }
 
 function columnAt(x: number, y: number): HTMLElement | null {
@@ -79,6 +101,7 @@ export function GoogleEventBlock({
   color,
   editable,
   onChange,
+  onAllDay,
   selected,
   onSelect,
   done,
@@ -108,11 +131,27 @@ export function GoogleEventBlock({
     }
     if (press.mode === 'resize') {
       const offset = event.clientY - home.getBoundingClientRect().top
-      setGesture({ date: homeDate, time: resizeToOffset(time, offset), shiftX: 0 })
+      setGesture({
+        date: homeDate,
+        time: resizeToOffset(time, offset),
+        shiftX: 0,
+        allDay: false,
+      })
       return
     }
     const travel = Math.hypot(event.clientX - press.x, event.clientY - press.y)
     if (gesture === null && travel < DRAG_THRESHOLD) {
+      return
+    }
+    if (isOverAllDayLane(event.clientX, event.clientY)) {
+      // Over the all-day lane: it stays at its time, faded, until dropped.
+      const day = columnAtX(event.clientX) ?? home
+      setGesture({
+        date: day.dataset['plannerColumn'] ?? homeDate,
+        time,
+        shiftX: day.getBoundingClientRect().left - home.getBoundingClientRect().left,
+        allDay: true,
+      })
       return
     }
     const target = columnAt(event.clientX, event.clientY) ?? home
@@ -121,6 +160,7 @@ export function GoogleEventBlock({
       date: target.dataset['plannerColumn'] ?? homeDate,
       time: rangeAtOffset(minutesToOffset(time.start + movedMinutes), time.end - time.start),
       shiftX: target.getBoundingClientRect().left - home.getBoundingClientRect().left,
+      allDay: false,
     })
   }
 
@@ -136,6 +176,10 @@ export function GoogleEventBlock({
       }, 0)
     }
     if (!commit || press === null || gesture === null) {
+      return
+    }
+    if (gesture.allDay) {
+      onAllDay(gesture.date)
       return
     }
     const moved =
@@ -178,12 +222,15 @@ export function GoogleEventBlock({
         editable ? 'cursor-grab' : 'cursor-default',
         lane.layer > 0 && !moving && 'outline-1 outline-surface',
         moving && 'cursor-grabbing shadow-md',
+        gesture?.allDay === true && 'opacity-50',
       )}
     >
       <div className={cn('truncate font-medium', done && 'line-through opacity-60')}>{title}</div>
       {height >= 40 ? (
         <div className="truncate text-[11px] leading-4 tabular-nums text-text-muted">
-          {formatMinutes(shown.start, timeFormat)} – {formatMinutes(shown.end, timeFormat)}
+          {gesture?.allDay === true
+            ? 'All day'
+            : `${formatMinutes(shown.start, timeFormat)} – ${formatMinutes(shown.end, timeFormat)}`}
         </div>
       ) : null}
       {location !== null && height >= 58 ? (

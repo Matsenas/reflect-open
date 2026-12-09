@@ -19,7 +19,7 @@ import {
 import { dropTargetSchema, parseDragId, type DragSource } from './lib/planner-dnd.ts'
 import type { PlannerTask } from './lib/planner-task.ts'
 import type { TaskSchedule } from './lib/task-schedule.ts'
-import { rangeAtOffset } from './lib/week-layout.ts'
+import { GUTTER_WIDTH, rangeAtOffset } from './lib/week-layout.ts'
 
 /**
  * Where a drag ends: a slot on the calendar, or a group in the task list.
@@ -94,12 +94,15 @@ function isSameSchedule(left: TaskSchedule | null, right: TaskSchedule | null): 
 }
 
 /**
- * How far into the calendar from its left edge (the hours gutter and a bit)
- * and its right edge holding a drag turns to the previous or next week.
+ * How wide the strips are, just right of the hour labels and at the right
+ * edge, where a resting drag glides the calendar a day at a time. Over the
+ * hour labels it never moves: a drag passing them is on its way to the list.
  */
-const PAGE_EDGE = { left: 104, right: 28 }
-/** How long a drag rests at an edge before each turn of the week. */
-const PAGE_DWELL_MS = 750
+const PAGE_EDGE = 36
+/** How long a drag must rest in a strip before the calendar starts to move. */
+const PAGE_DELAY_MS = 1000
+/** How long each further day takes while the drag stays. */
+const PAGE_STEP_MS = 700
 
 interface Point {
   readonly x: number
@@ -125,10 +128,14 @@ function edgeDirection(point: Point): -1 | 0 | 1 {
     return 0
   }
   const box = scroller.getBoundingClientRect()
-  if (point.x <= box.left + PAGE_EDGE.left) {
+  const daysLeft = box.left + GUTTER_WIDTH
+  if (point.x < daysLeft) {
+    return 0
+  }
+  if (point.x <= daysLeft + PAGE_EDGE) {
     return -1
   }
-  return point.x >= box.right - PAGE_EDGE.right ? 1 : 0
+  return point.x >= box.right - PAGE_EDGE ? 1 : 0
 }
 
 /** Where the pointer holds a card dragged in from the list. */
@@ -202,10 +209,10 @@ export function usePlannerDrag(
   findTask: (taskKey: string) => PlannerTask | undefined,
   onDrop: (item: PlannerTask, source: DragSource, drop: PlannerDrop) => void,
   /**
-   * Turn the calendar a week back or ahead, while a drag rests at its edge.
-   * It may decline, as when the week in view is still loading.
+   * Glide the calendar a day back or ahead, while a drag rests at its edge;
+   * 0 stops it where it is. It may decline, as when days are loading.
    */
-  pageCalendar: (direction: -1 | 1) => void,
+  pageCalendar: (direction: -1 | 0 | 1) => void,
 ): PlannerDrag {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
   const columnsRef = useRef(new Map<string, HTMLElement>())
@@ -215,16 +222,21 @@ export function usePlannerDrag(
   const [preview, setPreview] = useState<TaskSchedule | null>(null)
   const [listPreview, setListPreview] = useState<ListDropPreview | null>(null)
   const pointerRef = useRef<Point | null>(null)
-  const pagingRef = useRef<{ direction: -1 | 1; timer: number } | null>(null)
+  const pagingRef = useRef<{ direction: -1 | 1; timer: number; moved: boolean } | null>(null)
   const pageRef = useRef(pageCalendar)
   useLayoutEffect(() => {
     pageRef.current = pageCalendar
   })
 
   const stopPaging = useCallback(() => {
-    if (pagingRef.current !== null) {
-      window.clearInterval(pagingRef.current.timer)
+    const paging = pagingRef.current
+    if (paging !== null) {
+      window.clearTimeout(paging.timer)
       pagingRef.current = null
+      if (paging.moved) {
+        // Stop at once, not at the end of the day being glided to.
+        pageRef.current(0)
+      }
     }
   }, [])
   useEffect(() => stopPaging, [stopPaging])
@@ -262,8 +274,15 @@ export function usePlannerDrag(
     }
     stopPaging()
     if (direction !== 0) {
-      const timer = window.setInterval(() => pageRef.current(direction), PAGE_DWELL_MS)
-      pagingRef.current = { direction, timer }
+      const step = (): void => {
+        const paging = pagingRef.current
+        if (paging === null) {
+          return
+        }
+        pageRef.current(direction)
+        pagingRef.current = { ...paging, moved: true, timer: window.setTimeout(step, PAGE_STEP_MS) }
+      }
+      pagingRef.current = { direction, moved: false, timer: window.setTimeout(step, PAGE_DELAY_MS) }
     }
   }
 

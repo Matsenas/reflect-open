@@ -4,13 +4,15 @@ import { useDayEvents } from '@/lib/use-calendar.ts'
 import { cn } from '@/lib/utils.ts'
 import { GoogleEventBlock } from '../google-calendar/google-event-block.tsx'
 import { asksBeforeChange, EventChangeConfirm } from '../google-calendar/event-change-confirm.tsx'
-import {
-  timeOnDay,
-  type GoogleCalendarEvent,
-  type TimeSpan,
-} from '../google-calendar/lib/google-events.ts'
+import { timeOnDay, type GoogleCalendarEvent } from '../google-calendar/lib/google-events.ts'
 import { NewGoogleEventDraft } from '../google-calendar/new-google-event-draft.tsx'
-import { spanTimes, useGoogleEventActions } from '../google-calendar/use-google-event-actions.ts'
+import {
+  allDayTimes,
+  spanTimes,
+  useGoogleEventActions,
+  type EventTimes,
+} from '../google-calendar/use-google-event-actions.ts'
+import { addDaysToIsoDate } from '@reflect/utils'
 import { CalendarEventBlock } from './calendar-event-block.tsx'
 import { CalendarTaskBlock } from './calendar-task-block.tsx'
 import type { DropTarget } from './lib/planner-dnd.ts'
@@ -94,8 +96,17 @@ export function DayColumn({
   // A move of an event with guests waits here until the user confirms it.
   const [pendingMove, setPendingMove] = useState<{
     event: GoogleCalendarEvent
-    span: TimeSpan
+    times: EventTimes
   } | null>(null)
+  const changeTimes = (event: GoogleCalendarEvent, times: EventTimes): void => {
+    if (asksBeforeChange(event)) {
+      // The question stands alone, without an event's details beside it.
+      select(null)
+      setPendingMove({ event, times })
+    } else {
+      googleActions.reschedule(event, times, 'this', false)
+    }
+  }
   const googleBlocks = useMemo(() => {
     return googleEvents.flatMap((event) => {
       const time = event.allDay ? null : rangeOnDay(event.startsAt, event.endsAt, date)
@@ -173,17 +184,16 @@ export function DayColumn({
           color={block.event.color}
           editable={googleActions.canWrite && block.movable}
           onChange={(targetDate, time) => {
-            const span = {
-              start: timeOnDay(targetDate, time.start),
-              end: timeOnDay(targetDate, time.end),
-            }
-            if (asksBeforeChange(block.event)) {
-              // The question stands alone, without an event's details beside it.
-              select(null)
-              setPendingMove({ event: block.event, span })
-            } else {
-              googleActions.move(block.event, span)
-            }
+            changeTimes(
+              block.event,
+              spanTimes({
+                start: timeOnDay(targetDate, time.start),
+                end: timeOnDay(targetDate, time.end),
+              }),
+            )
+          }}
+          onAllDay={(targetDate) => {
+            changeTimes(block.event, allDayTimes(targetDate, addDaysToIsoDate(targetDate, 1)))
           }}
           selected={selectedKey === block.id}
           done={block.event.done}
@@ -206,7 +216,7 @@ export function DayColumn({
           event={pendingMove.event}
           onCancel={() => setPendingMove(null)}
           onConfirm={(scope, notify) => {
-            googleActions.reschedule(pendingMove.event, spanTimes(pendingMove.span), scope, notify)
+            googleActions.reschedule(pendingMove.event, pendingMove.times, scope, notify)
             setPendingMove(null)
           }}
         />
