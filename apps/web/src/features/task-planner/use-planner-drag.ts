@@ -24,7 +24,15 @@ import { rangeAtOffset } from './lib/week-layout.ts'
  */
 export type PlannerDrop =
   | { readonly kind: 'schedule'; readonly schedule: TaskSchedule }
-  | { readonly kind: 'group'; readonly groupId: string }
+  | { readonly kind: 'group'; readonly groupId: string; readonly index: number }
+
+/**
+ * Where in a list a dragged todo would land: before the `index`th row.
+ */
+export interface ListDropPreview {
+  readonly groupId: string
+  readonly index: number
+}
 
 export interface PlannerDrag {
   readonly sensors: SensorDescriptor<SensorOptions>[]
@@ -37,6 +45,10 @@ export interface PlannerDrag {
    * The slot the dragged task would take if dropped now.
    */
   readonly preview: TaskSchedule | null
+  /**
+   * The place in a list the dragged todo would take if dropped now.
+   */
+  readonly listPreview: ListDropPreview | null
   /**
    * Day columns report their element so a drop can be measured against it.
    */
@@ -68,8 +80,32 @@ function isSameSchedule(left: TaskSchedule | null, right: TaskSchedule | null): 
 }
 
 /**
+ * How many of the list's top-level rows, other than the dragged one, sit
+ * above `pointerY`: the index a drop there takes.
+ */
+function listIndexAt(groupId: string, pointerY: number, draggedKey: string): number {
+  const section = document.querySelector(`[data-planner-group="${CSS.escape(groupId)}"]`)
+  let index = 0
+  for (const row of section?.querySelectorAll<HTMLElement>('[data-planner-list-row]') ?? []) {
+    if (row.dataset['plannerListRow'] === draggedKey) {
+      continue
+    }
+    const box = row.getBoundingClientRect()
+    if (pointerY > box.top + box.height / 2) {
+      index += 1
+    }
+  }
+  return index
+}
+
+function isSameListPreview(left: ListDropPreview | null, right: ListDropPreview | null): boolean {
+  return left === right || (left?.groupId === right?.groupId && left?.index === right?.index)
+}
+
+/**
  * The planner's drag-and-drop: resolves the dragged task, turns the pointer's
- * place over a day column into a snapped time block, and reports the drop.
+ * place over a day column into a snapped time block or over a list into a
+ * row index, and reports the drop.
  */
 export function usePlannerDrag(
   findTask: (taskKey: string) => PlannerTask | undefined,
@@ -79,6 +115,7 @@ export function usePlannerDrag(
   const columnsRef = useRef(new Map<string, HTMLElement>())
   const [active, setActive] = useState<PlannerTask | null>(null)
   const [preview, setPreview] = useState<TaskSchedule | null>(null)
+  const [listPreview, setListPreview] = useState<ListDropPreview | null>(null)
 
   const registerColumn = useCallback((date: string, element: HTMLElement | null) => {
     if (element === null) {
@@ -95,7 +132,13 @@ export function usePlannerDrag(
         return null
       }
       if (target.data.kind === 'group') {
-        return { kind: 'group', groupId: target.data.groupId }
+        const box = dragged.rect.current.translated
+        const pointerY = box === null ? 0 : box.top + box.height / 2
+        return {
+          kind: 'group',
+          groupId: target.data.groupId,
+          index: listIndexAt(target.data.groupId, pointerY, item.key),
+        }
       }
       const { date } = target.data
       if (target.data.kind === 'allDay') {
@@ -116,12 +159,15 @@ export function usePlannerDrag(
   const reset = useCallback(() => {
     setActive(null)
     setPreview(null)
+    setListPreview(null)
   }, [])
 
   const updatePreview = (event: DragMoveEvent | DragOverEvent): void => {
     const drop = active === null ? null : resolveDrop(active, event.active, event.over)
     const next = drop?.kind === 'schedule' ? drop.schedule : null
     setPreview((current) => (isSameSchedule(current, next) ? current : next))
+    const nextList = drop?.kind === 'group' ? { groupId: drop.groupId, index: drop.index } : null
+    setListPreview((current) => (isSameListPreview(current, nextList) ? current : nextList))
   }
 
   return {
@@ -129,6 +175,7 @@ export function usePlannerDrag(
     collisionDetection: preferSmallTargets,
     active,
     preview,
+    listPreview,
     registerColumn,
     onDragStart: (event) => {
       const parsed = parseDragId(event.active.id)

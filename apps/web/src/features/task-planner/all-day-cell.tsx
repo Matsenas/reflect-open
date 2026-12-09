@@ -3,11 +3,18 @@ import { useDraggable, useDroppable } from '@dnd-kit/core'
 import { useDayEvents } from '@/lib/use-calendar.ts'
 import { cn } from '@/lib/utils.ts'
 import type { GoogleCalendarEvent } from '../google-calendar/lib/google-events.ts'
+import { useGoogleEventActions } from '../google-calendar/use-google-event-actions.ts'
 import { dragId, type DropTarget } from './lib/planner-dnd.ts'
 import type { PlannerTask } from './lib/planner-task.ts'
 import type { PlannerColorId } from './lib/task-group.ts'
 import { rangeOnDay } from './lib/week-layout.ts'
-import { groupColorStyle, PLANNER_CARD_CLASS_NAME } from './planner-card-style.ts'
+import {
+  barColorStyle,
+  EVENT_CARD_CLASS_NAME,
+  groupColorStyle,
+  PLANNER_CARD_CLASS_NAME,
+} from './planner-card-style.ts'
+import { usePlanner } from './planner-context.ts'
 import { PlannerTaskContent } from './planner-task-content.tsx'
 
 interface AllDayChipProps {
@@ -21,11 +28,15 @@ function AllDayChip({ item, onToggle, onOpen }: AllDayChipProps): ReactElement {
     id: dragId('calendar', item.key),
     disabled: item.task.checked,
   })
+  const { selectedKey, select, actions } = usePlanner()
   return (
     <div
       ref={setNodeRef}
       {...attributes}
       {...listeners}
+      data-planner-selectable
+      data-selected={selectedKey === item.key ? '' : undefined}
+      onClick={() => select({ key: item.key, remove: () => actions.remove(item) })}
       onDoubleClick={(event) => onOpen(item, event.metaKey || event.ctrlKey)}
       onKeyDown={(event) => {
         if (event.key === 'Enter' && event.target === event.currentTarget) {
@@ -82,6 +93,8 @@ export function AllDayCell({
   const data: DropTarget = { kind: 'allDay', date }
   const { setNodeRef } = useDroppable({ id: `allDay:${date}`, data })
   const events = useDayEvents(date).filter((event) => event.allDay)
+  const { selectedKey, select } = usePlanner()
+  const googleActions = useGoogleEventActions()
   return (
     <div
       ref={setNodeRef}
@@ -105,12 +118,22 @@ export function AllDayCell({
         .map((event) => (
           <div
             key={event.id}
-            style={
-              event.color === null
-                ? undefined
-                : { borderLeftColor: event.color, borderLeftWidth: 3 }
-            }
-            className="truncate rounded-md border border-border-strong bg-surface-sunken px-1.5 text-xs leading-5 font-medium text-text-secondary"
+            data-planner-selectable
+            data-selected={selectedKey === `google:${event.id}` ? '' : undefined}
+            onClick={() => {
+              select({
+                key: `google:${event.id}`,
+                remove:
+                  googleActions.canWrite && event.editable
+                    ? () => googleActions.remove(event)
+                    : undefined,
+              })
+            }}
+            style={barColorStyle(event.color)}
+            className={cn(
+              EVENT_CARD_CLASS_NAME,
+              'relative cursor-default truncate pr-1.5 pl-3 text-xs leading-5 font-medium',
+            )}
           >
             {event.title}
           </div>

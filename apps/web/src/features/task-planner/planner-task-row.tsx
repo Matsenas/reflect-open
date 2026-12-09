@@ -21,7 +21,7 @@ interface PlannerTaskRowProps {
 /**
  * A todo in the list, with its subtodos beneath it. Click opens its editor,
  * the "…" on hover opens its actions, and dragging it puts it on the
- * calendar or into another list.
+ * calendar, at another place in its list, or into another list.
  */
 export function PlannerTaskRow({ item, depth = 0 }: PlannerTaskRowProps): ReactElement {
   const { actions, colorOf, childrenOf, describe, expandedKey, setExpandedKey, setHoveredKey } =
@@ -33,7 +33,10 @@ export function PlannerTaskRow({ item, depth = 0 }: PlannerTaskRowProps): ReactE
   })
   const { checked } = item.task
   return (
-    <div style={groupColorStyle(colorOf(item.groupId))}>
+    <div
+      style={groupColorStyle(colorOf(item.groupId))}
+      data-planner-list-row={depth === 0 ? item.key : undefined}
+    >
       <div
         ref={setNodeRef}
         {...(expanded ? {} : attributes)}

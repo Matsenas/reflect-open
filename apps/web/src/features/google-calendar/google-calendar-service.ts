@@ -155,6 +155,12 @@ export interface GoogleCalendarService {
    * Create a timed event on the account's primary calendar.
    */
   createEvent(event: NewGoogleEvent): Promise<GoogleCalendarEvent>
+  /**
+   * Delete the event from its calendar. For one occurrence of a recurring
+   * event only that occurrence goes. Guests are not emailed. Rejects with an
+   * `auth` {@link AppError} when the sign-in may not change events.
+   */
+  deleteEvent(event: GoogleCalendarEvent): Promise<void>
 }
 
 /**
@@ -345,6 +351,17 @@ class GoogleCalendarServiceImpl implements GoogleCalendarService {
       throw new AppError('parse', 'Google Calendar sent back an event Reflect could not read.')
     }
     return mapped
+  }
+
+  async deleteEvent(event: GoogleCalendarEvent): Promise<void> {
+    const token = await this.#writeToken()
+    const calendar = encodeURIComponent(event.calendarId)
+    await this.#request(
+      `${GOOGLE_CALENDAR_API}/calendars/${calendar}/events/${encodeURIComponent(event.eventId)}`,
+      token,
+      { method: 'DELETE', headers: { Accept: 'application/json' } },
+      z.unknown(),
+    )
   }
 
   async #readKeychain(): Promise<void> {

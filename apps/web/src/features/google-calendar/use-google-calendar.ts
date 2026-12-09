@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQueries } from '@tanstack/react-query'
 import { z } from 'zod'
 import {
   createBrowserHttpService,
@@ -83,37 +83,59 @@ export interface GoogleEventsResult {
   readonly error: string | null
 }
 
+const DISCONNECTED: GoogleEventsResult = { events: NO_EVENTS, error: null }
+
 /**
- * The connected account's events for the consecutive ISO `days`, fetched
- * live. Empty while disconnected. Google has no push channel a desktop app
- * can use, so the list refreshes on window focus and every few minutes.
+ * One result from the weekly queries: every event once, and the first error.
+ */
+function mergeWeeks(
+  results: ReadonlyArray<{
+    data?: readonly GoogleCalendarEvent[] | undefined
+    error: Error | null
+  }>,
+): GoogleEventsResult {
+  const byId = new Map<string, GoogleCalendarEvent>()
+  for (const result of results) {
+    for (const event of result.data ?? NO_EVENTS) {
+      byId.set(event.id, event)
+    }
+  }
+  const error = results.find((result) => result.error !== null)?.error ?? null
+  return { events: [...byId.values()], error: error === null ? null : error.message }
+}
+
+/**
+ * The Google Calendar events of `days`, fetched a week (seven days) at a time
+ * so a planner that adds a week to its range fetches only that week. An event
+ * that spans two fetched weeks shows once.
  */
 export function useGoogleEvents(days: readonly string[]): GoogleEventsResult {
   const service = useGoogleCalendarService()
   const { status, email } = useGoogleCalendarState()
-  const first = days[0]
-  const last = days.at(-1)
-  const enabled = status === 'connected' && first !== undefined && last !== undefined
-  const query = useQuery({
-    queryKey: [...GOOGLE_EVENTS_QUERY_KEY, email, first, last],
-    queryFn: () => {
-      if (first === undefined || last === undefined) {
-        return []
+  const enabled = status === 'connected'
+  const weeks = useMemo(() => {
+    const chunks: Array<{ first: string; last: string }> = []
+    for (let index = 0; index < days.length; index += 7) {
+      const first = days[index]
+      const last = days[Math.min(index + 6, days.length - 1)]
+      if (first !== undefined && last !== undefined) {
+        chunks.push({ first, last })
       }
-      return service.listEvents({ start: dayRange(first).start, end: dayRange(last).end })
-    },
-    enabled,
-    staleTime: 60_000,
-    refetchInterval: REFRESH_INTERVAL_MS,
-    refetchOnWindowFocus: true,
+    }
+    return chunks
+  }, [days])
+  const merged = useQueries({
+    queries: weeks.map(({ first, last }) => ({
+      queryKey: [...GOOGLE_EVENTS_QUERY_KEY, email, first, last],
+      queryFn: () => service.listEvents({ start: dayRange(first).start, end: dayRange(last).end }),
+      enabled,
+      staleTime: 60_000,
+      refetchInterval: REFRESH_INTERVAL_MS,
+      refetchOnWindowFocus: true,
+    })),
+    combine: mergeWeeks,
   })
   // Gate on `enabled`, not just the cache: the query keeps its last payload
   // after a disconnect, and those meetings must not linger on the grid.
-  return useMemo(
-    () => ({
-      events: enabled ? (query.data ?? NO_EVENTS) : NO_EVENTS,
-      error: enabled && query.error !== null ? query.error.message : null,
-    }),
-    [enabled, query.data, query.error],
-  )
+  return enabled ? merged : DISCONNECTED
 }

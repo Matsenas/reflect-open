@@ -8,15 +8,20 @@ import { useToday } from '@/lib/use-today.ts'
 import { useDateFormat, useTimeFormat, useWeekStartDay } from '@/providers/settings-provider.tsx'
 import { useCoreServices } from '@/services/services-provider.tsx'
 import { useStore } from '@/lib/use-store.ts'
+import { listOrderSignature, placeInListOrder, sortByListOrder } from './lib/list-order.ts'
 import type { DragSource } from './lib/planner-dnd.ts'
 import { buildPlannerTasks, comparePlannerTasks, type PlannerTask } from './lib/planner-task.ts'
 import { parseQuickAdd } from './lib/quick-add.ts'
 import { INBOX_GROUP_ID, resolvePlannerGroups, type PlannerColorId } from './lib/task-group.ts'
 import { formatDuration, REPEAT_LABELS } from './lib/task-meta.ts'
 import { DEFAULT_DURATION_MINUTES, type TimeRange } from './lib/task-schedule.ts'
-import { formatMinutes, getWeekDays } from './lib/week-layout.ts'
+import { formatMinutes } from './lib/week-layout.ts'
 import { groupColorStyle, PLANNER_CARD_CLASS_NAME } from './planner-card-style.ts'
-import { PlannerContext, type PlannerContextValue } from './planner-context.ts'
+import {
+  PlannerContext,
+  type PlannerContextValue,
+  type PlannerSelection,
+} from './planner-context.ts'
 import { PlannerHeader } from './planner-header.tsx'
 import { PlannerSidebar } from './planner-sidebar.tsx'
 import { ALL_TAB } from './planner-tabs.tsx'
@@ -24,8 +29,8 @@ import { PlannerTaskContent } from './planner-task-content.tsx'
 import { usePlannerActions } from './use-planner-actions.ts'
 import { usePlannerDisplay } from './use-planner-display.ts'
 import { usePlannerDrag, type PlannerDrop } from './use-planner-drag.ts'
-import { usePlannerGroupDefinitions } from './use-planner-settings.ts'
-import { WeekGrid } from './week-grid.tsx'
+import { usePlannerGroupDefinitions, usePlannerListOrder } from './use-planner-settings.ts'
+import { WeekGrid, type WeekGridHandle } from './week-grid.tsx'
 
 const RECENTLY_COMPLETED_MS = 7 * 24 * 60 * 60 * 1000
 const NO_CHILDREN: readonly PlannerTask[] = []
@@ -48,8 +53,9 @@ function isTypingTarget(target: EventTarget): boolean {
  * edits the task's note, so the Tasks list, the notes and this view always
  * show the same tasks.
  *
- * Keys: N new todo, ← / → change week, T today; on the todo under the pointer
- * or open in the editor, D toggles done, ⌘C copies its title, ⌫ deletes it.
+ * Keys: N new todo, ← / → change week, T today, Esc clears the selection; ⌫
+ * deletes the selected calendar item. On the todo under the pointer or open
+ * in the editor, D toggles done, ⌘C copies its title, ⌫ deletes it.
  */
 export function TaskPlannerScreen(): ReactElement {
   const { tasks: taskService, clock } = useCoreServices()
@@ -60,14 +66,21 @@ export function TaskPlannerScreen(): ReactElement {
   const navigateNoteLink = useNoteLinkNavigation()
   const rootRef = useRef<HTMLDivElement>(null)
   const newTodoRef = useRef<HTMLInputElement>(null)
-  const [weekStart, setWeekStart] = useState(() => getUserWeekStart(today, weekStartDay))
-  const days = useMemo(() => getWeekDays(weekStart), [weekStart])
+  const gridRef = useRef<WeekGridHandle>(null)
+  const [initialWeek] = useState(() => getUserWeekStart(today, weekStartDay))
+  // The first day in view: the header names its week, and the arrows step
+  // a week from it.
+  const [firstVisibleDay, setFirstVisibleDay] = useState(initialWeek)
+  const showWeek = useCallback((date: string) => {
+    gridRef.current?.showWeek(date)
+  }, [])
   const goToToday = useCallback(() => {
-    setWeekStart(getUserWeekStart(today, weekStartDay))
-  }, [weekStartDay, today])
+    showWeek(getUserWeekStart(today, weekStartDay))
+  }, [showWeek, weekStartDay, today])
   const [tab, setTab] = useState(ALL_TAB)
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
   const [hoveredKey, setHoveredKey] = useState<string | null>(null)
+  const [selection, setSelection] = useState<PlannerSelection | null>(null)
   const displayControl = usePlannerDisplay()
   const { display } = displayControl
 
@@ -81,6 +94,7 @@ export function TaskPlannerScreen(): ReactElement {
   )
 
   const { definitions, setColor, remove } = usePlannerGroupDefinitions()
+  const { order, updateOrder } = usePlannerListOrder()
   const groups = useMemo(() => {
     const groupIds = [...itemsByKey.values()]
       .filter((item) => !item.task.checked)
@@ -134,8 +148,11 @@ export function TaskPlannerScreen(): ReactElement {
         openTotal += 1
       }
     }
+    for (const [groupId, items] of topLevel) {
+      topLevel.set(groupId, sortByListOrder(items, order))
+    }
     return { listed: topLevel, children: nested, counts: openCounts, total: openTotal }
-  }, [clock, display.completed, display.scheduled, itemsByKey])
+  }, [clock, display.completed, display.scheduled, itemsByKey, order])
 
   const actions = usePlannerActions(today)
   const openNote = useCallback(
@@ -164,21 +181,6 @@ export function TaskPlannerScreen(): ReactElement {
       return parts.length === 0 ? null : parts.join(' · ')
     },
     [dateFormat, timeFormat, today],
-  )
-  const planner = useMemo<PlannerContextValue>(
-    () => ({
-      groups,
-      colorOf,
-      childrenOf: (taskKey) => children.get(taskKey) ?? NO_CHILDREN,
-      actions,
-      today,
-      expandedKey,
-      setExpandedKey,
-      setHoveredKey,
-      describe,
-      openNote,
-    }),
-    [actions, children, colorOf, describe, expandedKey, groups, openNote, today],
   )
 
   const onToggle = useCallback((item: PlannerTask) => actions.toggle(item), [actions])
@@ -210,16 +212,51 @@ export function TaskPlannerScreen(): ReactElement {
       if (group === undefined) {
         return
       }
+      const live = new Set([...itemsByKey.values()].map(listOrderSignature))
+      const list = listed.get(group.id) ?? []
+      updateOrder((current) => placeInListOrder(current, list, item, drop.index, live))
       // A card dragged off the calendar into the list is unscheduled too; a
-      // row moved within the list only changes list.
-      actions.place(item, {
-        groupTag: group.tag,
-        ...(source === 'calendar' ? { schedule: null } : {}),
-      })
+      // row moved to another list takes that list's tag. A row moved within
+      // its own list only changes the order.
+      if (source === 'calendar' || item.groupId !== group.id) {
+        actions.place(item, {
+          groupTag: group.tag,
+          ...(source === 'calendar' ? { schedule: null } : {}),
+        })
+      }
     },
-    [actions, groupsById],
+    [actions, groupsById, itemsByKey, listed, updateOrder],
   )
   const drag = usePlannerDrag((taskKey) => itemsByKey.get(taskKey), onDrop)
+  const planner = useMemo<PlannerContextValue>(
+    () => ({
+      groups,
+      colorOf,
+      childrenOf: (taskKey) => children.get(taskKey) ?? NO_CHILDREN,
+      actions,
+      today,
+      expandedKey,
+      setExpandedKey,
+      setHoveredKey,
+      describe,
+      openNote,
+      selectedKey: selection?.key ?? null,
+      select: setSelection,
+      listPreview: drag.listPreview,
+    }),
+    [
+      actions,
+      children,
+      colorOf,
+      describe,
+      drag.listPreview,
+      expandedKey,
+      groups,
+      openNote,
+      selection,
+      today,
+    ],
+  )
 
   useEffect(() => {
     rootRef.current?.focus({ preventScroll: true })
@@ -231,6 +268,12 @@ export function TaskPlannerScreen(): ReactElement {
       ref={rootRef}
       tabIndex={-1}
       aria-label="Planner"
+      onPointerDown={(event) => {
+        // A press anywhere but on a calendar item clears the selection.
+        if (event.target instanceof Element && !event.target.closest('[data-planner-selectable]')) {
+          setSelection(null)
+        }
+      }}
       onKeyDown={(event) => {
         if (event.altKey || isTypingTarget(event.target)) {
           return
@@ -244,10 +287,16 @@ export function TaskPlannerScreen(): ReactElement {
           }
           return
         }
-        if (key === 'arrowleft') {
-          setWeekStart((current) => addDaysToIsoDate(current, -7))
+        if (key === 'escape' && selection !== null) {
+          setSelection(null)
+        } else if ((key === 'backspace' || key === 'delete') && selection !== null) {
+          event.preventDefault()
+          selection.remove?.()
+          setSelection(null)
+        } else if (key === 'arrowleft') {
+          showWeek(addDaysToIsoDate(firstVisibleDay, -7))
         } else if (key === 'arrowright') {
-          setWeekStart((current) => addDaysToIsoDate(current, 7))
+          showWeek(addDaysToIsoDate(firstVisibleDay, 7))
         } else if (key === 't') {
           goToToday()
         } else if (key === 'n') {
@@ -263,10 +312,10 @@ export function TaskPlannerScreen(): ReactElement {
       className="flex h-full min-h-0 flex-col outline-none"
     >
       <PlannerHeader
-        weekStart={weekStart}
-        weekEnd={addDaysToIsoDate(weekStart, 6)}
-        onPrevious={() => setWeekStart((current) => addDaysToIsoDate(current, -7))}
-        onNext={() => setWeekStart((current) => addDaysToIsoDate(current, 7))}
+        weekStart={firstVisibleDay}
+        weekEnd={addDaysToIsoDate(firstVisibleDay, 6)}
+        onPrevious={() => showWeek(addDaysToIsoDate(firstVisibleDay, -7))}
+        onNext={() => showWeek(addDaysToIsoDate(firstVisibleDay, 7))}
         onToday={goToToday}
       />
       <PlannerContext value={planner}>
@@ -302,7 +351,9 @@ export function TaskPlannerScreen(): ReactElement {
               onCreateGroup={setColor}
             />
             <WeekGrid
-              days={days}
+              ref={gridRef}
+              initialWeek={initialWeek}
+              onFirstVisibleDayChange={setFirstVisibleDay}
               today={today}
               itemsByDate={itemsByDate}
               colorOf={colorOf}

@@ -11,6 +11,7 @@ import {
   type BlockLane,
 } from './lib/week-layout.ts'
 import { PLANNER_CARD_CLASS_NAME } from './planner-card-style.ts'
+import { usePlanner } from './planner-context.ts'
 import { PlannerTaskContent } from './planner-task-content.tsx'
 
 interface CalendarTaskBlockProps {
@@ -26,8 +27,8 @@ interface CalendarTaskBlockProps {
 const MIN_BLOCK_HEIGHT = 22
 
 /**
- * A timed task on the week grid. Drag the block to move it, drag its bottom
- * edge to change how long it takes; a completed task stays put, struck.
+ * A timed task on the week grid. Click to select it (Backspace deletes it),
+ * drag the block to move it, drag its bottom edge to change how long it takes; a completed task stays put, struck.
  */
 export function CalendarTaskBlock({
   item,
@@ -42,6 +43,7 @@ export function CalendarTaskBlock({
     id: dragId('calendar', item.key),
     disabled: item.task.checked,
   })
+  const { selectedKey, select, actions } = usePlanner()
   const [resized, setResized] = useState<TimeRange | null>(null)
   const shown = resized ?? time
 
@@ -59,6 +61,9 @@ export function CalendarTaskBlock({
       ref={setNodeRef}
       {...attributes}
       {...listeners}
+      data-planner-selectable
+      data-selected={selectedKey === item.key ? '' : undefined}
+      onClick={() => select({ key: item.key, remove: () => actions.remove(item) })}
       onDoubleClick={(event) => onOpen(item, event.metaKey || event.ctrlKey)}
       onKeyDown={(event) => {
         if (event.key === 'Enter' && event.target === event.currentTarget) {

@@ -24,6 +24,11 @@ export interface GoogleEventActions {
    * Create a timed event on the primary calendar.
    */
   readonly create: (title: string, span: TimeSpan) => void
+  /**
+   * Delete an event. The grid drops it at once; a refusal from Google puts it
+   * back and says why.
+   */
+  readonly remove: (event: GoogleCalendarEvent) => void
 }
 
 type CachedEvents = readonly GoogleCalendarEvent[] | undefined
@@ -54,7 +59,7 @@ async function runWrite(
 function createActions(
   service: GoogleCalendarService,
   queryClient: QueryClient,
-): Pick<GoogleEventActions, 'move' | 'create'> {
+): Pick<GoogleEventActions, 'move' | 'create' | 'remove'> {
   return {
     move: (event, span) => {
       editCachedEvents(queryClient, (events) => {
@@ -84,11 +89,15 @@ function createActions(
         return service.createEvent({ title, span })
       })
     },
+    remove: (event) => {
+      editCachedEvents(queryClient, (events) => events.filter((cached) => cached.id !== event.id))
+      void runWrite(queryClient, 'Couldn’t delete the event', () => service.deleteEvent(event))
+    },
   }
 }
 
 /**
- * Create and move events on the connected Google Calendar.
+ * Create, move and delete events on the connected Google Calendar.
  */
 export function useGoogleEventActions(): GoogleEventActions {
   const service = useGoogleCalendarService()

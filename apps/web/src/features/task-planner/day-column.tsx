@@ -21,6 +21,7 @@ import {
   type DayBlock,
 } from './lib/week-layout.ts'
 import { groupColorStyle } from './planner-card-style.ts'
+import { usePlanner } from './planner-context.ts'
 
 interface DayColumnProps {
   date: string
@@ -81,6 +82,7 @@ export function DayColumn({
 
   const dayEvents = useDayEvents(date)
   const googleActions = useGoogleEventActions()
+  const { selectedKey, select } = usePlanner()
   const [draft, setDraft] = useState<TimeRange | null>(null)
   const googleBlocks = useMemo(() => {
     return googleEvents.flatMap((event) => {
@@ -139,7 +141,10 @@ export function DayColumn({
         backgroundImage: HOUR_LINES,
         backgroundSize: `100% ${HOUR_HEIGHT}px`,
       }}
-      className={cn('relative border-l border-border', nowMinutes !== null && 'bg-accent/[0.03]')}
+      className={cn(
+        'relative snap-start border-l border-border',
+        nowMinutes !== null && 'bg-accent/[0.03]',
+      )}
     >
       {events.map((event) => (
         <CalendarEventBlock
@@ -163,6 +168,16 @@ export function DayColumn({
             googleActions.move(block.event, {
               start: timeOnDay(targetDate, time.start),
               end: timeOnDay(targetDate, time.end),
+            })
+          }}
+          selected={selectedKey === block.id}
+          onSelect={() => {
+            select({
+              key: block.id,
+              remove:
+                googleActions.canWrite && block.event.editable
+                  ? () => googleActions.remove(block.event)
+                  : undefined,
             })
           }}
         />

@@ -9,6 +9,7 @@ import {
   resizeToOffset,
   type BlockLane,
 } from '../task-planner/lib/week-layout.ts'
+import { barColorStyle, EVENT_CARD_CLASS_NAME } from '../task-planner/planner-card-style.ts'
 
 interface GoogleEventBlockProps {
   title: string
@@ -16,12 +17,16 @@ interface GoogleEventBlockProps {
   time: TimeRange
   lane: BlockLane
   timeFormat: '12h' | '24h'
-  /** The calendar's colour as `#rrggbb`, drawn as the left edge. */
+  /** The calendar's colour as `#rrggbb`, drawn as the leading bar. */
   color: string | null
   /** Whether the block can be dragged to another slot and resized. */
   editable: boolean
   /** The block was dropped on `date` at `time`, or resized to it. */
   onChange: (date: string, time: TimeRange) => void
+  /** Whether the block is the planner's selected item. */
+  selected: boolean
+  /** The block was clicked. */
+  onSelect: () => void
 }
 
 interface Press {
@@ -56,7 +61,7 @@ function columnAt(x: number, y: number): HTMLElement | null {
 }
 
 /**
- * A Google Calendar event on the week grid. When editable, drag the block to
+ * A Google Calendar event on the week grid. Click to select it. When editable, drag the block to
  * another slot or day, or drag its bottom edge to change its length; either
  * one updates the event in Google Calendar.
  */
@@ -68,6 +73,8 @@ export function GoogleEventBlock({
   color,
   editable,
   onChange,
+  selected,
+  onSelect,
 }: GoogleEventBlockProps): ReactElement {
   const pressRef = useRef<Press | null>(null)
   const [gesture, setGesture] = useState<Gesture | null>(null)
@@ -129,6 +136,9 @@ export function GoogleEventBlock({
       onPointerMove={track}
       onPointerUp={() => finish(true)}
       onPointerCancel={() => finish(false)}
+      onClick={onSelect}
+      data-planner-selectable
+      data-selected={selected ? '' : undefined}
       title={title}
       style={{
         top: minutesToOffset(shown.start) + 1,
@@ -137,11 +147,12 @@ export function GoogleEventBlock({
         left: moving ? 2 : `calc(${(lane.column / lane.columns) * 100}% + 2px)`,
         width: moving ? 'calc(100% - 4px)' : `calc(${100 / lane.columns}% - 4px)`,
         transform: moving ? `translateX(${gesture.shiftX}px)` : undefined,
-        ...(color === null ? {} : { borderLeftColor: color, borderLeftWidth: 3 }),
+        ...barColorStyle(color),
       }}
       className={cn(
-        'absolute touch-none overflow-hidden rounded-md border border-border-strong bg-surface-sunken px-1.5 py-0.5 text-xs leading-5 text-text-secondary select-none',
-        editable ? 'cursor-grab' : 'pointer-events-none',
+        EVENT_CARD_CLASS_NAME,
+        'absolute touch-none overflow-hidden py-0.5 pr-1.5 pl-3 text-xs leading-5 select-none',
+        editable ? 'cursor-grab' : 'cursor-default',
         moving && 'z-30 cursor-grabbing shadow-md',
       )}
     >

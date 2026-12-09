@@ -336,6 +336,19 @@ describe('writes', () => {
     expect(request?.url).not.toContain('sendUpdates')
   })
 
+  it('deletes an event from its own calendar', async () => {
+    const { service, http } = createHarness({ secrets: connectedSecrets() })
+    http.on(
+      'DELETE',
+      `${API}/calendars/me%40example.com/events/e1`,
+      new Response(null, { status: 204 }),
+    )
+
+    await service.deleteEvent(event)
+
+    expect(http.requests().filter((sent) => sent.method === 'DELETE')).toHaveLength(1)
+  })
+
   it('creates an event on the primary calendar', async () => {
     const { service, http } = createHarness({ secrets: connectedSecrets() })
     http.on('POST', (url) => url.startsWith(`${API}/calendars/primary/events?`), {

@@ -2,6 +2,21 @@ import { createContext, use } from 'react'
 import type { PlannerTask } from './lib/planner-task.ts'
 import type { PlannerColorId, PlannerGroup } from './lib/task-group.ts'
 import type { PlannerActions } from './use-planner-actions.ts'
+import type { ListDropPreview } from './use-planner-drag.ts'
+
+/**
+ * The calendar item the user clicked: what Backspace deletes.
+ */
+export interface PlannerSelection {
+  /**
+   * A task's key, or `google:` and the event's id.
+   */
+  readonly key: string
+  /**
+   * Delete the item, or absent when it cannot be deleted from here.
+   */
+  readonly remove?: (() => void) | undefined
+}
 
 /**
  * What every planner card and row needs: the task model, the groups, the
@@ -30,6 +45,15 @@ export interface PlannerContextValue {
    */
   readonly describe: (item: PlannerTask) => string | null
   readonly openNote: (item: PlannerTask, openInNewWindow: boolean) => void
+  /**
+   * The key of the selected calendar item, if any.
+   */
+  readonly selectedKey: string | null
+  readonly select: (selection: PlannerSelection | null) => void
+  /**
+   * Where in a list the todo being dragged would land, if over one.
+   */
+  readonly listPreview: ListDropPreview | null
 }
 
 export const PlannerContext = createContext<PlannerContextValue | null>(null)
