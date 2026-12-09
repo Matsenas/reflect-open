@@ -3,6 +3,7 @@ import { canPromptForContacts, contactsAccessNotice, isContactsAvailable } from 
 import { InlineAlert } from '@/components/inline-alert.tsx'
 import { useAsyncAction } from '@/hooks/use-async-action.ts'
 import { useContactsState } from '@/hooks/use-contacts-state.ts'
+import { GoogleCalendarField } from '@/features/google-calendar/google-calendar-field.tsx'
 import { useContactsEnabled } from '@/providers/settings-provider.tsx'
 import { useAppServices, useCoreServices } from '@/services/services-provider.tsx'
 import { CalendarIntegrationField } from './calendar-integration-field.tsx'
@@ -120,6 +121,7 @@ export function IntegrationsSection(): ReactElement | null {
         </div>
       ) : null}
       <CalendarIntegrationField />
+      <GoogleCalendarField />
     </SettingsSection>
   )
 }

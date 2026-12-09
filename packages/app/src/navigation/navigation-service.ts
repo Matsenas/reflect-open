@@ -246,6 +246,8 @@ function defaultSectionRoot(section: Section): Route {
       return { kind: 'allNotes', tag: null }
     case 'tasks':
       return { kind: 'tasks' }
+    case 'planner':
+      return { kind: 'planner' }
     case 'chat':
       return { kind: 'chat', conversationId: null }
   }

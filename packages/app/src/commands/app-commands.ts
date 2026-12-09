@@ -11,6 +11,7 @@ export type AppCommandId =
   | 'nav.today'
   | 'nav.allNotes'
   | 'nav.tasks'
+  | 'nav.planner'
   | 'note.new'
   | 'note.openInNewWindow'
   | 'note.find'
@@ -132,6 +133,12 @@ export const APP_COMMANDS = {
     title: 'Tasks',
     keywords: ['todo', 'todos', 'checklist', 'checkbox', 'open'],
     keybinding: 'Mod-t',
+  },
+  // The fork's week planner (FORK.md).
+  'nav.planner': {
+    title: 'Planner',
+    keywords: ['calendar', 'week', 'schedule', 'plan', 'todo', 'todos'],
+    keybinding: 'Mod-Shift-p',
   },
   'note.new': {
     title: 'New Note',

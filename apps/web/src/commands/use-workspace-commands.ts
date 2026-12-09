@@ -74,6 +74,7 @@ export function useWorkspaceCommands(): void {
   useCommandHandler('nav.today', () => navigate({ kind: 'today' }, { focusEditor: true }))
   useCommandHandler('nav.allNotes', () => selectSection('all'))
   useCommandHandler('nav.tasks', () => selectSection('tasks'))
+  useCommandHandler('nav.planner', () => selectSection('planner'))
   useCommandHandler('note.new', () => {
     // A later return to the daily stream re-anchors to its target instead of
     // restoring the pre-note position. Other routes keep their offsets.

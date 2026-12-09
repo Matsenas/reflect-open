@@ -7,5 +7,9 @@ export type MobileTab = 'daily' | 'all' | 'tasks'
  * tab, where asking is next to searching.
  */
 export function mobileTabForSection(section: Section): MobileTab {
+  // The planner is desktop-only (FORK.md); its entries light the Tasks tab.
+  if (section === 'planner') {
+    return 'tasks'
+  }
   return section === 'chat' ? 'all' : section
 }
