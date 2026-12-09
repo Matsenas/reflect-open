@@ -71,7 +71,7 @@ export function TaskPlannerScreen(): ReactElement {
   const displayControl = usePlannerDisplay()
   const { display } = displayControl
 
-  const { open, completed, openFailed } = useStore(taskService)
+  const { open, completed } = useStore(taskService)
   // Completed tasks stay on the calendar, struck, as a record of the week.
   useEffect(() => taskService.includeCompleted(), [taskService])
 
@@ -269,68 +269,62 @@ export function TaskPlannerScreen(): ReactElement {
         onNext={() => setWeekStart((current) => addDaysToIsoDate(current, 7))}
         onToday={goToToday}
       />
-      {openFailed ? (
-        <p role="alert" className="px-4 py-6 text-sm text-text-muted lg:px-12">
-          Couldn’t load tasks.
-        </p>
-      ) : (
-        <PlannerContext value={planner}>
-          <DndContext
-            sensors={drag.sensors}
-            collisionDetection={drag.collisionDetection}
-            onDragStart={drag.onDragStart}
-            onDragMove={drag.onDragMove}
-            onDragOver={drag.onDragOver}
-            onDragEnd={drag.onDragEnd}
-            onDragCancel={drag.onDragCancel}
-          >
-            <div className="flex min-h-0 flex-1">
-              <PlannerSidebar
-                listed={listed}
-                counts={counts}
-                total={total}
-                tab={groupsById.has(tab) ? tab : ALL_TAB}
-                onTabChange={setTab}
-                displayControl={displayControl}
-                newTodoRef={newTodoRef}
-                onAdd={onAdd}
-                onColorChange={(group, color) => {
-                  if (group.tag !== null) {
-                    setColor(group.tag, color)
-                  }
-                }}
-                onRemoveGroup={(group) => {
-                  if (group.tag !== null) {
-                    remove(group.tag)
-                  }
-                }}
-                onCreateGroup={setColor}
-              />
-              <WeekGrid
-                days={days}
-                today={today}
-                itemsByDate={itemsByDate}
-                colorOf={colorOf}
-                preview={drag.preview}
-                registerColumn={drag.registerColumn}
-                onToggle={onToggle}
-                onOpen={openNote}
-                onResize={onResize}
-              />
-            </div>
-            <DragOverlay dropAnimation={null}>
-              {drag.active === null ? null : (
-                <div
-                  style={groupColorStyle(colorOf(drag.active.groupId))}
-                  className={`${PLANNER_CARD_CLASS_NAME} cursor-grabbing px-2 py-1 shadow-md`}
-                >
-                  <PlannerTaskContent item={drag.active} />
-                </div>
-              )}
-            </DragOverlay>
-          </DndContext>
-        </PlannerContext>
-      )}
+      <PlannerContext value={planner}>
+        <DndContext
+          sensors={drag.sensors}
+          collisionDetection={drag.collisionDetection}
+          onDragStart={drag.onDragStart}
+          onDragMove={drag.onDragMove}
+          onDragOver={drag.onDragOver}
+          onDragEnd={drag.onDragEnd}
+          onDragCancel={drag.onDragCancel}
+        >
+          <div className="flex min-h-0 flex-1">
+            <PlannerSidebar
+              listed={listed}
+              counts={counts}
+              total={total}
+              tab={groupsById.has(tab) ? tab : ALL_TAB}
+              onTabChange={setTab}
+              displayControl={displayControl}
+              newTodoRef={newTodoRef}
+              onAdd={onAdd}
+              onColorChange={(group, color) => {
+                if (group.tag !== null) {
+                  setColor(group.tag, color)
+                }
+              }}
+              onRemoveGroup={(group) => {
+                if (group.tag !== null) {
+                  remove(group.tag)
+                }
+              }}
+              onCreateGroup={setColor}
+            />
+            <WeekGrid
+              days={days}
+              today={today}
+              itemsByDate={itemsByDate}
+              colorOf={colorOf}
+              preview={drag.preview}
+              registerColumn={drag.registerColumn}
+              onToggle={onToggle}
+              onOpen={openNote}
+              onResize={onResize}
+            />
+          </div>
+          <DragOverlay dropAnimation={null}>
+            {drag.active === null ? null : (
+              <div
+                style={groupColorStyle(colorOf(drag.active.groupId))}
+                className={`${PLANNER_CARD_CLASS_NAME} cursor-grabbing px-2 py-1 shadow-md`}
+              >
+                <PlannerTaskContent item={drag.active} />
+              </div>
+            )}
+          </DragOverlay>
+        </DndContext>
+      </PlannerContext>
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { AppError, errorMessage, todaysDailyTarget } from '@reflect/core'
+import { AppError, errorMessage, todaysDailyTarget, type OpenTask } from '@reflect/core'
 import { useAppServices, useCoreServices } from '@/services/services-provider.tsx'
 import { placeTask, retitleTask, type PlannerTask, type TaskPlacement } from './lib/planner-task.ts'
 import { addSubtask, readTaskNotes, setTaskNotes, type TaskLine } from './lib/task-children.ts'
@@ -10,9 +10,10 @@ import { SNAP_MINUTES } from './lib/week-layout.ts'
 
 /**
  * The planner's writes. Every one edits the task's note: a change to the
- * task's own line goes through `TaskService` (optimistic, rolled back on
- * failure), and a change beneath it (notes, subtodos) is a source edit of the
- * note. A failure surfaces once as a failed operation.
+ * task's own line is a `TaskCommands` command (shown on the rows at once and
+ * written in order per note; a failed write reports itself), and a change
+ * beneath it (notes, subtodos) is a source edit of the note, whose failure
+ * surfaces once as a failed operation.
  */
 export interface PlannerActions {
   /**
@@ -29,7 +30,7 @@ export interface PlannerActions {
   readonly add: (text: string, groupTag: string | null) => void
   readonly remove: (item: PlannerTask) => void
   /**
-   * Add a copy of the task right after it in its note.
+   * Add a copy of the task at the end of its list in its note.
    */
   readonly duplicate: (item: PlannerTask) => void
   readonly rename: (item: PlannerTask, title: string) => void
@@ -51,24 +52,25 @@ function lineOf(item: PlannerTask): TaskLine {
 }
 
 export function usePlannerActions(today: string): PlannerActions {
-  const {
-    tasks: taskService,
-    noteDocuments,
-    graphSession,
-    indexLifecycle,
-    clock,
-  } = useCoreServices()
+  const { tasks: taskService, noteDocuments, graphSession, clock } = useCoreServices()
   const { operations, clipboard } = useAppServices()
 
   return useMemo(() => {
+    const { commands } = taskService
     const run = (label: string, write: () => Promise<unknown>): void => {
       write().catch((cause: unknown) => {
         operations.start(label).fail(errorMessage(cause))
       })
     }
-    const edit = (label: string, item: PlannerTask, markdown: string): void => {
+    // Typed text goes through the draft of the row, the one way a command
+    // writes new text for a task.
+    const write = (task: OpenTask, markdown: string): Promise<void> => {
+      commands.setDraft(task, markdown)
+      return commands.commit(task)
+    }
+    const edit = (item: PlannerTask, markdown: string): void => {
       if (markdown !== item.task.markdown) {
-        run(label, () => taskService.editTask(item.task, markdown))
+        void write(item.task, markdown)
       }
     }
     const editSource = async (
@@ -79,50 +81,37 @@ export function usePlannerActions(today: string): PlannerActions {
       if (session === null) {
         throw new AppError('noGraph', 'No graph is open.')
       }
+      // The index holds the edit when the commit resolves, and the task rows
+      // follow the index, so the new subtodo or note shows without a refresh.
       await noteDocuments.commitSourceEdit(item.task.notePath, transform, {
         generation: session.generation,
       })
-      // The index trails a file write by the watcher's debounce. Index the
-      // note now so the new subtodo or note shows at once.
-      if (session.indexGeneration !== null) {
-        await indexLifecycle.indexNote(item.task.notePath, {
-          generation: session.indexGeneration,
-          fileGeneration: session.generation,
-        })
-        await taskService.refresh()
-      }
     }
-    const copyAfter = async (item: PlannerTask, markdown: string): Promise<void> => {
-      const created = await taskService.addTaskAfter(item.task, null)
-      await taskService.editTask(created, markdown)
+    const copyAfter = (item: PlannerTask, markdown: string): Promise<void> => {
+      return write(commands.continueAfter(item.task), markdown)
     }
 
     return {
-      place: (item, placement) => edit('Moving task', item, placeTask(item, placement)),
+      place: (item, placement) => edit(item, placeTask(item, placement)),
       toggle: (item) => {
         const { task, repeat, schedule } = item
-        run(task.checked ? 'Reopening task' : 'Completing task', async () => {
-          if (!task.checked && repeat !== null) {
-            const next = {
-              date: nextOccurrence(schedule?.date ?? today, repeat),
-              time: schedule?.time ?? null,
-            }
-            await copyAfter(item, placeTask(item, { schedule: next }))
+        if (!task.checked && repeat !== null) {
+          const next = {
+            date: nextOccurrence(schedule?.date ?? today, repeat),
+            time: schedule?.time ?? null,
           }
-          await taskService.editAndToggleTask(task, null)
-        })
+          void copyAfter(item, placeTask(item, { schedule: next }))
+        }
+        void commands.toggle([task])
       },
       add: (text, groupTag) => {
-        run('Adding task', async () => {
-          const created = await taskService.addTask(todaysDailyTarget(today))
-          await taskService.editTask(created, setTaskGroupTag(text, groupTag))
-        })
+        void write(commands.add(todaysDailyTarget(today)), setTaskGroupTag(text, groupTag))
       },
-      remove: (item) => run('Deleting task', () => taskService.deleteTasks([item.task])),
-      duplicate: (item) => run('Duplicating task', () => copyAfter(item, item.task.markdown)),
+      remove: (item) => void commands.remove([item.task]),
+      duplicate: (item) => void copyAfter(item, item.task.markdown),
       rename: (item, title) => {
         if (title.trim() !== '' && title.trim() !== item.title) {
-          edit('Editing task', item, retitleTask(item, title))
+          edit(item, retitleTask(item, title))
         }
       },
       startNow: (item) => {
@@ -131,7 +120,7 @@ export function usePlannerActions(today: string): PlannerActions {
         const snapped = Math.floor(minutes / SNAP_MINUTES) * SNAP_MINUTES
         const start = Math.min(snapped, MINUTES_PER_DAY - item.duration)
         const time = { start, end: start + item.duration }
-        edit('Moving task', item, placeTask(item, { schedule: { date: today, time } }))
+        edit(item, placeTask(item, { schedule: { date: today, time } }))
       },
       addSubtask: (item, text) => {
         if (text.trim() !== '') {
@@ -154,14 +143,5 @@ export function usePlannerActions(today: string): PlannerActions {
         })
       },
     }
-  }, [
-    clipboard,
-    clock,
-    graphSession,
-    indexLifecycle,
-    noteDocuments,
-    operations,
-    taskService,
-    today,
-  ])
+  }, [clipboard, clock, graphSession, noteDocuments, operations, taskService, today])
 }

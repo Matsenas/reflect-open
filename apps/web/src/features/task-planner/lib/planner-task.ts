@@ -1,4 +1,4 @@
-import { getTaskKey, type OpenTask } from '@reflect/core'
+import type { OpenTask } from '@reflect/core'
 import { getTaskGroupId, getTaskGroupTag, INBOX_GROUP_ID, setTaskGroupTag } from './task-group.ts'
 import {
   getTaskDuration,
@@ -20,6 +20,9 @@ import {
  * Markdown and its place in the note say about it.
  */
 export interface PlannerTask {
+  /**
+   * The task's id in the task store, stable while the app runs.
+   */
   readonly key: string
   readonly task: OpenTask
   readonly schedule: TaskSchedule | null
@@ -79,7 +82,7 @@ function isAncestorPath(ancestor: readonly number[], path: readonly number[]): b
 }
 
 /**
- * Read every task row into the planner's model, keyed by task key, in
+ * Read every task row into the planner's model, keyed by task id, in
  * document order per note. A task nested under another task in its note
  * becomes that task's subtodo and shares its group unless it has its own tag.
  */
@@ -105,7 +108,7 @@ export function buildPlannerTasks(rows: readonly OpenTask[]): Map<string, Planne
       const occurrence = seen.get(lineKey) ?? 0
       seen.set(lineKey, occurrence + 1)
       const item: PlannerTask = {
-        key: getTaskKey(task),
+        key: task.taskId,
         task,
         schedule,
         groupId: ownGroup === INBOX_GROUP_ID && parent !== undefined ? parent.groupId : ownGroup,

@@ -4,6 +4,8 @@ import { buildPlannerTasks, getTaskTitle, placeTask, retitleTask } from './plann
 
 function row(markdown: string, astPath: number[], overrides: Partial<OpenTask> = {}): OpenTask {
   return {
+    taskId: `task-${astPath.join('.')}`,
+    revision: 'rev',
     astPath,
     markdown,
     checked: false,

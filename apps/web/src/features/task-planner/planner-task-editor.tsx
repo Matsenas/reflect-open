@@ -135,7 +135,7 @@ export function PlannerTaskEditor({ item }: { item: PlannerTask }): ReactElement
         <DropdownMenu>
           <DropdownMenuTrigger className={CHIP_CLASS_NAME}>
             <Repeat aria-hidden className="size-3.5 text-text-muted" />
-            {item.repeat === null ? 'Repeat' : REPEAT_LABELS[item.repeat]}
+            <span>{item.repeat === null ? 'Repeat' : REPEAT_LABELS[item.repeat]}</span>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-40">
             <DropdownMenuRadioGroup

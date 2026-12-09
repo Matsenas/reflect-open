@@ -12,5 +12,5 @@ export const PLANNER_CARD_CLASS_NAME =
  * The inline style that hands a group's colour to its cards and dots.
  */
 export function groupColorStyle(color: PlannerColorId): CSSProperties {
-  return { '--group-color': plannerColorValue(color) } as CSSProperties
+  return { '--group-color': plannerColorValue(color) }
 }

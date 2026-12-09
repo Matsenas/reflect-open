@@ -66,8 +66,7 @@ export function GoogleCalendarDialog({ trigger }: GoogleCalendarDialogProps): Re
     body = (
       <div className="flex flex-col items-start gap-3">
         <p className="text-sm text-text-secondary">
-          Connected{email === null ? '' : ` as ${email}`}. The planner shows events from the
-          calendars ticked in Google Calendar.
+          {`${email === null ? 'Connected' : `Connected as ${email}`}. The planner shows events from the calendars ticked in Google Calendar.`}
         </p>
         {canWrite ? null : (
           <InlineAlert tone="warning">

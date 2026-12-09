@@ -67,7 +67,7 @@ export function TaskActionsMenu({ item, className }: TaskActionsMenuProps): Reac
       >
         <DropdownMenuItem onClick={() => actions.toggle(item)}>
           <CheckSquare aria-hidden />
-          {item.task.checked ? 'Mark as not done' : 'Mark as done'}
+          <span>{item.task.checked ? 'Mark as not done' : 'Mark as done'}</span>
           <DropdownMenuShortcut>D</DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
