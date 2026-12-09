@@ -12,6 +12,7 @@ import {
   CalendarDays,
   Check,
   Clock,
+  Copy,
   MapPin,
   MoreHorizontal,
   Repeat,
@@ -75,6 +76,8 @@ import {
 export interface GoogleEventDetailsHandle {
   /** Delete the event, asking which occurrences first for a series. */
   requestDelete(): void
+  /** Tick the event done, or not done; nothing while its details load. */
+  toggleDone(): void
   /** Whether closing now would lose edits or a dialog the user is in. */
   isLocked(): boolean
 }
@@ -371,13 +374,6 @@ function EventEditor({ ref, event, task, details, onClose }: EditorProps): React
     }
   }
 
-  useImperativeHandle(ref, () => ({
-    requestDelete,
-    isLocked: () => dirty || dialog !== null || saving,
-    hasDialog: () => dialog !== null,
-    discard: () => setDraft(original),
-  }))
-
   const toggleDone = (): void => {
     const next = !done
     if (task !== undefined) {
@@ -400,6 +396,14 @@ function EventEditor({ ref, event, task, details, onClose }: EditorProps): React
         }
       })
   }
+
+  useImperativeHandle(ref, () => ({
+    requestDelete,
+    toggleDone,
+    isLocked: () => dirty || dialog !== null || saving,
+    hasDialog: () => dialog !== null,
+    discard: () => setDraft(original),
+  }))
 
   const addGuest = (): void => {
     const address = guestInput.trim().replace(/,$/, '')
@@ -531,6 +535,7 @@ function EventEditor({ ref, event, task, details, onClose }: EditorProps): React
           {meeting === null ? null : (
             <div className="flex items-center gap-2 text-sm">
               <span className="min-w-0 flex-1 truncate">{meeting.label}</span>
+              <CopyLinkButton uri={meeting.uri} />
               <Button
                 type="button"
                 size="xs"
@@ -550,6 +555,7 @@ function EventEditor({ ref, event, task, details, onClose }: EditorProps): React
               onChange={(change) => update({ location: change.target.value })}
               className={FIELD_CLASS_NAME}
             />
+            {locationIsLink ? <CopyLinkButton uri={draft.location.trim()} /> : null}
             {locationIsLink ? (
               <Button
                 type="button"
@@ -866,6 +872,34 @@ function EventEditor({ ref, event, task, details, onClose }: EditorProps): React
  * repeat, then its calendar, reminders, the user's answer and more. Edits
  * are kept until Save or Discard.
  */
+/**
+ * A small button that copies a meeting link, ticking for a moment once it has.
+ */
+function CopyLinkButton({ uri }: { uri: string }): ReactElement {
+  const { clipboard } = useAppServices()
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      type="button"
+      aria-label="Copy link"
+      title={copied ? 'Copied' : 'Copy link'}
+      onClick={() => {
+        void Promise.resolve(clipboard.writeText(uri)).then(() => {
+          setCopied(true)
+          window.setTimeout(() => setCopied(false), 1500)
+        })
+      }}
+      className="flex size-6 flex-none items-center justify-center rounded-md text-text-muted outline-none hover:bg-surface-hover hover:text-text focus-visible:ring-2 focus-visible:ring-ring/50"
+    >
+      {copied ? (
+        <Check aria-hidden className="size-3.5 text-accent" />
+      ) : (
+        <Copy aria-hidden className="size-3.5" />
+      )}
+    </button>
+  )
+}
+
 export function GoogleEventDetails({
   ref,
   event,
@@ -895,6 +929,7 @@ export function GoogleEventDetails({
         actions.remove(event)
       }
     },
+    toggleDone: () => editorRef.current?.toggleDone(),
     isLocked: () => editorRef.current?.isLocked() ?? false,
   }))
 

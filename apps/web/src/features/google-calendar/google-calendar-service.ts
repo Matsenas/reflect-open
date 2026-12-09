@@ -23,6 +23,7 @@ import {
   type CalendarListEntry,
   type GoogleApiEvent,
   type GoogleCalendar,
+  NO_REMINDERS,
   type GoogleCalendarEvent,
   type TimeSpan,
 } from './lib/google-events.ts'
@@ -522,6 +523,7 @@ class GoogleCalendarServiceImpl implements GoogleCalendarService {
       token,
       {
         summary: event.title,
+        reminders: NO_REMINDERS,
         ...(event.allDay === true
           ? {
               start: { date: isoDateOf(new Date(event.span.start)) },

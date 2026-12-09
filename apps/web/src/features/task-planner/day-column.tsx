@@ -178,6 +178,8 @@ export function DayColumn({
               end: timeOnDay(targetDate, time.end),
             }
             if (asksBeforeChange(block.event)) {
+              // The question stands alone, without an event's details beside it.
+              select(null)
               setPendingMove({ event: block.event, span })
             } else {
               googleActions.move(block.event, span)

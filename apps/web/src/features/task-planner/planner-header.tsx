@@ -2,7 +2,9 @@ import type { ReactElement } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { formatDate } from '@reflect/utils'
 import { Button } from '@/components/ui/button.tsx'
+import type { WeekStartDay } from '@reflect/core'
 import { GoogleCalendarButton } from '../google-calendar/google-calendar-button.tsx'
+import { MonthPicker } from './month-picker.tsx'
 
 interface PlannerHeaderProps {
   /**
@@ -13,6 +15,10 @@ interface PlannerHeaderProps {
   onPrevious: () => void
   onNext: () => void
   onToday: () => void
+  today: string
+  weekStartDay: WeekStartDay
+  /** A day was picked in the month calendar: show its week. */
+  onPickDay: (date: string) => void
 }
 
 function weekTitle(weekStart: string, weekEnd: string): string {
@@ -36,10 +42,20 @@ export function PlannerHeader({
   onPrevious,
   onNext,
   onToday,
+  today,
+  weekStartDay,
+  onPickDay,
 }: PlannerHeaderProps): ReactElement {
   return (
     <header className="flex flex-none items-center gap-2 border-b border-border py-2.5 pl-2 pr-3 lg:pl-10">
-      <h1 className="min-w-0 flex-1 truncate pl-2.5 text-sm font-medium text-text">
+      <MonthPicker
+        weekStart={weekStart}
+        weekEnd={weekEnd}
+        today={today}
+        weekStartDay={weekStartDay}
+        onPick={onPickDay}
+      />
+      <h1 className="min-w-0 flex-1 truncate text-sm font-medium text-text">
         {weekTitle(weekStart, weekEnd)}
       </h1>
       <div className="flex items-center gap-0.5">

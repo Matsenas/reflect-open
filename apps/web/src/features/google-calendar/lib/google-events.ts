@@ -312,3 +312,6 @@ export function eventTimesBody(span: TimeSpan): {
     end: { dateTime: new Date(span.end).toISOString() },
   }
 }
+
+/** New events from Reflect start with no reminder, not the calendar's default. */
+export const NO_REMINDERS = { useDefault: false, overrides: [] } as const

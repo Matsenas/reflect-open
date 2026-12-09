@@ -2,6 +2,7 @@ import { addDaysToIsoDate } from '@reflect/utils'
 import type { EventOperation } from '../../google-calendar/lib/google-event-edit.ts'
 import {
   DONE_PROPERTY,
+  NO_REMINDERS,
   TASK_NOTE_PROPERTY,
   TASK_PROPERTY,
   timeOnDay,
@@ -227,6 +228,7 @@ export function planTaskEventSync(
         ...taskEventTimes(target.date, target.time, false),
         // A day's to-do does not make the user look busy; a timed one does.
         transparency: target.time === null ? 'transparent' : 'opaque',
+        reminders: NO_REMINDERS,
         extendedProperties: { private: privateProperties(target) },
       },
       sendUpdates: 'none',

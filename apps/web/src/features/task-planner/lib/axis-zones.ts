@@ -11,7 +11,7 @@ export interface AxisZone {
 
 /** The axis shows US Eastern and Estonian time side by side, always. */
 export const AXIS_ZONES: readonly AxisZone[] = [
-  { code: 'ET', timeZone: 'America/New_York', flag: '🇺🇸', name: 'US Eastern time' },
+  { code: 'MD', timeZone: 'America/New_York', flag: '🇺🇸', name: 'US Eastern time' },
   { code: 'EE', timeZone: 'Europe/Tallinn', flag: '🇪🇪', name: 'Estonian time' },
 ]
 

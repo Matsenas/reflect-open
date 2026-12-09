@@ -1,4 +1,11 @@
-import { useMemo, useState, type CSSProperties, type PointerEvent, type ReactElement } from 'react'
+import {
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+  type ReactElement,
+} from 'react'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
 import { addDaysToIsoDate } from '@reflect/utils'
 import { cn } from '@/lib/utils.ts'
@@ -136,6 +143,8 @@ function EventBar({ event, span, lane, days, dayWidth }: EventBarProps): ReactEl
   const actions = useGoogleEventActions()
   const [resizing, setResizing] = useState<{ edge: 'start' | 'end'; span: DaySpan } | null>(null)
   const [pending, setPending] = useState<{ start: string; end: string } | null>(null)
+  // The click that ends a resize does not open the event.
+  const resizedRef = useRef(false)
   const key = `google:${event.id}`
   const resizable = actions.canWrite && event.editable
   const shown = resizing?.span ?? span
@@ -149,6 +158,10 @@ function EventBar({ event, span, lane, days, dayWidth }: EventBarProps): ReactEl
     actions.reschedule(event, allDayTimes(start, end), scope, notify)
   }
   const finish = (): void => {
+    // Cleared after the click that follows the release, wherever it lands.
+    window.setTimeout(() => {
+      resizedRef.current = false
+    }, 0)
     const result = resizing
     setResizing(null)
     if (result === null || (result.span.start === span.start && result.span.end === span.end)) {
@@ -163,6 +176,8 @@ function EventBar({ event, span, lane, days, dayWidth }: EventBarProps): ReactEl
     const end =
       result.edge === 'end' ? addDaysToIsoDate(first, result.span.end) : localIsoDate(event.endsAt)
     if (asksBeforeChange(event)) {
+      // The question stands alone, without an event's details beside it.
+      select(null)
       setPending({ start, end })
     } else {
       commit(start, end, 'this', false)
@@ -175,6 +190,7 @@ function EventBar({ event, span, lane, days, dayWidth }: EventBarProps): ReactEl
       onPointerDown={(down) => {
         down.stopPropagation()
         down.currentTarget.setPointerCapture(down.pointerId)
+        resizedRef.current = true
         setResizing({ edge, span })
       }}
       onPointerMove={(move) => {
@@ -204,6 +220,10 @@ function EventBar({ event, span, lane, days, dayWidth }: EventBarProps): ReactEl
         data-planner-selectable
         data-selected={selectedKey === key ? 'true' : undefined}
         onClick={(click) => {
+          if (resizedRef.current) {
+            resizedRef.current = false
+            return
+          }
           select({
             key,
             remove: resizable ? () => actions.remove(event) : undefined,

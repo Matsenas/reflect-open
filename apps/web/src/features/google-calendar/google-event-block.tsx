@@ -85,6 +85,8 @@ export function GoogleEventBlock({
   location,
 }: GoogleEventBlockProps): ReactElement {
   const pressRef = useRef<Press | null>(null)
+  // The click that ends a drag or resize does not open the event.
+  const draggedRef = useRef(false)
   const [gesture, setGesture] = useState<Gesture | null>(null)
   const shown = gesture?.time ?? time
 
@@ -126,6 +128,13 @@ export function GoogleEventBlock({
     const press = pressRef.current
     pressRef.current = null
     setGesture(null)
+    if (gesture !== null) {
+      // Cleared after the click that follows the release, wherever it lands.
+      draggedRef.current = true
+      window.setTimeout(() => {
+        draggedRef.current = false
+      }, 0)
+    }
     if (!commit || press === null || gesture === null) {
       return
     }
@@ -144,7 +153,13 @@ export function GoogleEventBlock({
       onPointerMove={track}
       onPointerUp={() => finish(true)}
       onPointerCancel={() => finish(false)}
-      onClick={(click) => onSelect(click.currentTarget)}
+      onClick={(click) => {
+        if (draggedRef.current) {
+          draggedRef.current = false
+          return
+        }
+        onSelect(click.currentTarget)
+      }}
       data-planner-selectable
       data-selected={selected ? 'true' : undefined}
       title={title}

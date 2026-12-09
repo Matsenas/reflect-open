@@ -74,6 +74,7 @@ describe('planTaskEventSync', () => {
           start: { date: '2026-12-09' },
           end: { date: '2026-12-10' },
           transparency: 'transparent',
+          reminders: { useDefault: false, overrides: [] },
           extendedProperties: {
             private: {
               reflectTask: '1',

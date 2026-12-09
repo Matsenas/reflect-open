@@ -496,7 +496,7 @@ export function WeekGrid({
               ))}
             </div>
             <div className="grid" style={columns}>
-              <div className="sticky left-0 z-10 flex flex-col justify-between bg-surface pt-1.5 text-2xs text-text-muted">
+              <div className="sticky left-0 z-30 flex flex-col justify-between bg-surface pt-1.5 text-2xs text-text-muted">
                 <span className="pr-1.5 text-right">All day</span>
                 <div className="flex pb-1">
                   {AXIS_ZONES.map((zone) => (
@@ -505,15 +505,18 @@ export function WeekGrid({
                       title={zone.name}
                       className="flex flex-1 flex-col items-center leading-tight"
                     >
+                      <span className="font-medium">{zone.code}</span>
                       <span aria-hidden className="text-sm leading-none">
                         {zone.flag}
                       </span>
-                      <span className="font-medium">{zone.code}</span>
                     </span>
                   ))}
                 </div>
               </div>
-              <div className="relative" style={{ gridColumn: '2 / -1' }}>
+              {/* Clipped below: rows of days scrolled out of view, which the
+                  lane no longer makes room for, must not spill over the hours.
+                  `clip`, not `hidden`, keeps titles sticky to the calendar. */}
+              <div className="relative overflow-y-clip" style={{ gridColumn: '2 / -1' }}>
                 {newAllDay === null ? null : (
                   <AllDayEventOverlay
                     left={newAllDay.first * dayWidth}

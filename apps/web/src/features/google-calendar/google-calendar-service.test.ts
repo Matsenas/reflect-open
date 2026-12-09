@@ -435,6 +435,7 @@ describe('writes', () => {
     const request = http.requests().find((sent) => sent.method === 'POST')
     expect(JSON.parse(request?.body ?? '')).toEqual({
       summary: 'Plan week',
+      reminders: { useDefault: false, overrides: [] },
       start: { dateTime: '2026-11-17T13:00:00.000Z' },
       end: { dateTime: '2026-11-17T14:00:00.000Z' },
     })

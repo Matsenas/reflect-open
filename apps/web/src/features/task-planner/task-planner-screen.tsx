@@ -66,6 +66,10 @@ function isTypingTarget(target: EventTarget): boolean {
  * deletes the selected calendar item. On the todo under the pointer or open
  * in the editor, D toggles done, ⌘C copies its title, ⌫ deletes it.
  */
+function hasModifier(event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }): boolean {
+  return event.metaKey || event.ctrlKey || event.shiftKey
+}
+
 export function TaskPlannerScreen(): ReactElement {
   const { tasks: taskService, clock } = useCoreServices()
   const weekStartDay = useWeekStartDay()
@@ -333,6 +337,9 @@ export function TaskPlannerScreen(): ReactElement {
           if ((event.key === 'Backspace' || event.key === 'Delete') && selection?.event) {
             event.preventDefault()
             detailsRef.current?.requestDelete()
+          } else if (event.key.toLowerCase() === 'd' && selection?.event && !hasModifier(event)) {
+            event.preventDefault()
+            detailsRef.current?.toggleDone()
           }
           return
         }
@@ -350,6 +357,8 @@ export function TaskPlannerScreen(): ReactElement {
         } else if ((key === 'backspace' || key === 'delete') && selection?.event !== undefined) {
           event.preventDefault()
           detailsRef.current?.requestDelete()
+        } else if (key === 'd' && selection?.event !== undefined) {
+          detailsRef.current?.toggleDone()
         } else if ((key === 'backspace' || key === 'delete') && selection !== null) {
           event.preventDefault()
           selection.remove?.()
@@ -378,6 +387,9 @@ export function TaskPlannerScreen(): ReactElement {
         onPrevious={() => showWeek(addDaysToIsoDate(firstVisibleDay, -7))}
         onNext={() => showWeek(addDaysToIsoDate(firstVisibleDay, 7))}
         onToday={goToToday}
+        today={today}
+        weekStartDay={weekStartDay}
+        onPickDay={(date) => showWeek(getUserWeekStart(date, weekStartDay))}
       />
       <PlannerContext value={planner}>
         <DndContext
