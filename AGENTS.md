@@ -97,8 +97,9 @@ workflow above wherever they conflict.
 - Build with the fork overlay, which keeps the official name and bundle
   identifier (so settings, keychain entries and capture-host registration carry
   over), signs ad-hoc, drops the restricted iCloud entitlements (no Reflect
-  Developer ID), and points the updater at a dead endpoint so upstream releases
-  never auto-replace the fork build:
+  Developer ID), sets macOS 11 as the minimum (llama.cpp's C++ needs 10.15 or
+  later, and Tauri's default is 10.13), and points the updater at the fork's
+  own releases so upstream releases never replace the fork build:
   `pnpm --filter @reflect/tauri tauri build --config tauri.fork.conf.json`
 - The bundle lands in `target/release/bundle/macos/Reflect.app`. Quit Reflect,
   keep a zipped copy of the app being replaced, then copy the bundle into
