@@ -10,9 +10,11 @@ import { queryKeys } from '@/lib/query-client.ts'
 import { AddAiProviderDrawer } from '@/mobile/add-ai-provider-drawer.tsx'
 import { AiPromptDrawer } from '@/mobile/ai-prompt-drawer.tsx'
 import { AiProviderActionsDrawer } from '@/mobile/ai-provider-actions-drawer.tsx'
+import { ConnectChatGptDrawer } from '@/mobile/connect-chatgpt-drawer.tsx'
 import { ConnectGithubDrawer } from '@/mobile/connect-github-drawer.tsx'
 import { ConnectGitHostDrawer } from '@/mobile/connect-git-host-drawer.tsx'
 import { ConnectRepositoryDrawer } from '@/mobile/connect-repository-drawer.tsx'
+import { KeepDownloadedGroup } from '@/mobile/keep-downloaded-group.tsx'
 import { GithubSignInDrawer } from '@/mobile/github-sign-in-drawer.tsx'
 import { PRIVACY_POLICY_URL } from '@/mobile/legal-urls.ts'
 import { ChromeTopBar } from '@/mobile/chrome/chrome-top-bar.tsx'
@@ -28,6 +30,7 @@ import {
   SettingsValueRow,
   type SettingsMenuOption,
 } from '@/mobile/settings-list.tsx'
+import { useFrozen } from '@/lib/use-frozen.ts'
 import { useStore } from '@/lib/use-store.ts'
 import {
   setMobileFormOverride,
@@ -80,7 +83,9 @@ import {
 } from '@/providers/settings-provider.tsx'
 import { CountdownText } from '@/components/countdown-text.tsx'
 import { useGitSyncActions, useGitSyncState } from '@/providers/sync-provider.tsx'
-import { useRouterState, useRouterActions } from '@/routing/router.tsx'
+import { useScreenEntry, useRouterActions } from '@/routing/router.tsx'
+import { FailedTranscriptionsGroup } from '@/mobile/failed-transcriptions-group.tsx'
+import { SemanticSearchGroup } from '@/mobile/semantic-search-group.tsx'
 
 const PAYWALL_PHASE_OPTIONS: readonly SettingsMenuOption<PaywallPhase | 'off'>[] = [
   { value: 'off', label: 'Off' },
@@ -166,9 +171,11 @@ const THEME_OPTIONS: readonly SettingsMenuOption<ThemePreference>[] = [
 
 function aiProviderValue(provider: AiProviderConfig, defaultProviderId: string | null): string {
   const credential =
-    aiProviderRequiresApiKey(provider.provider) || provider.keyHint !== ''
-      ? `·····${provider.keyHint}`
-      : 'No API key'
+    provider.provider === 'chatgpt'
+      ? provider.accountLabel
+      : aiProviderRequiresApiKey(provider.provider) || provider.keyHint !== ''
+        ? `·····${provider.keyHint}`
+        : 'No API key'
   return provider.id === defaultProviderId ? `${credential} · Default` : credential
 }
 
@@ -201,19 +208,15 @@ function SyncDetail({ detail }: { detail: MobileSyncDetail }): ReactNode {
 }
 
 /**
- * The mobile Settings screen — a pushed card (route kind `settings`) in the
- * iOS inset-grouped idiom, replacing the old bottom-sheet hodgepodge. The
- * graph row discloses into the Graphs switcher screen; appearance and editor
- * preferences edit the shared settings document (the same keys desktop
- * exposes); the Git repository group mirrors the status pill's engine state,
- * connects a repository for the local graph through one door (the
- * {@link ConnectRepositoryDrawer} choice, then the {@link ConnectGithubDrawer}
- * or {@link ConnectGitHostDrawer} sheet — iCloud graphs sync through the
- * container instead, Plan 21), and can stop. The Accounts group is the
- * device's GitHub sign-in, independent of the graph.
+ * The mobile Settings screen. Appearance and editor preferences edit the
+ * shared settings document (the same keys desktop exposes). A local graph
+ * connects a repository through one door: the {@link ConnectRepositoryDrawer}
+ * choice, then the {@link ConnectGithubDrawer} or {@link ConnectGitHostDrawer}
+ * sheet. The Accounts group is the device's GitHub sign-in, independent of
+ * the graph.
  */
 export function MobileSettings(): ReactElement {
-  const { canBack } = useRouterState()
+  const { canBack } = useScreenEntry()
   const { back, navigate } = useRouterActions()
   const graph = useGraphInfo()
   const { platform } = useGraphActions()
@@ -221,7 +224,7 @@ export function MobileSettings(): ReactElement {
   const isIos = platform === 'ios'
   const subscriptionControls = useSubscriptionControls()
   const { opener, review } = useAppServices()
-  const { githubAuth, platform: platformService, noteList, logger } = useCoreServices()
+  const { githubAuth, platform: platformService, noteList, logger, diagnostics } = useCoreServices()
   const theme = useThemeSetting()
   const editorTextSize = useEditorTextSize()
   const selectedDateFormat = useDateFormat()
@@ -240,7 +243,6 @@ export function MobileSettings(): ReactElement {
   const crashTest = useCrashTest()
   const perfHudEnabled = usePerfHudEnabled()
   const environment = useAppStoreEnvironment()
-  // Development and TestFlight installs show the prerelease tag; anything else hides it.
   const showPrerelease =
     platformService.isDev || environment.value === 'Sandbox' || environment.value === 'Xcode'
   const versionLabel = showPrerelease
@@ -251,12 +253,18 @@ export function MobileSettings(): ReactElement {
   const githubConnected = useGithubConnected()
   const disconnectAction = useAsyncAction()
   const signOutAction = useAsyncAction()
+  const shareLogsAction = useAsyncAction()
   const [signInOpen, setSignInOpen] = useState(false)
   // Which connect sheet is open: the host choice, or one host's own flow.
   // `remoteUrl` prefills the host form for a remote that is already set.
   const [sheet, setSheet] = useState<
     { kind: 'choose' } | { kind: 'github' } | { kind: 'host'; remoteUrl?: string } | null
   >(null)
+  // The host sheet's last remote, so its exit animation keeps the title.
+  const hostRemoteUrl = useFrozen(
+    sheet?.kind !== 'host',
+    sheet?.kind === 'host' ? sheet.remoteUrl : undefined,
+  )
   const {
     providers,
     defaultProvider,
@@ -267,19 +275,27 @@ export function MobileSettings(): ReactElement {
     setOpenAiRegion,
   } = useAiProviders()
   const [addProviderOpen, setAddProviderOpen] = useState(false)
+  const [chatGptTarget, setChatGptTarget] = useState<{
+    configId: string | null
+    forceConsent: boolean
+  } | null>(null)
+  // The last sign-in target, so the exit animation keeps its content.
+  const shownChatGptTarget = useFrozen(chatGptTarget === null, chatGptTarget)
   const [systemPromptOpen, setSystemPromptOpen] = useState(false)
   const [transcriptionPromptOpen, setTranscriptionPromptOpen] = useState(false)
   const [quickNoteParentOpen, setQuickNoteParentOpen] = useState(false)
   const { prompts, addPrompt, updatePrompt, removePrompt } = useAiPrompts()
-  // The edited prompt sticks around after close so the exit animation has
-  // content; `promptOpen` alone drives visibility (the edit-sheet pattern).
   const [editingPrompt, setEditingPrompt] = useState<AiPrompt | 'new' | null>(null)
-  const [promptOpen, setPromptOpen] = useState(false)
+  // The last edited prompt, so the exit animation keeps its content.
+  const shownPrompt = useFrozen(editingPrompt === null, editingPrompt)
   const audioMemoDescriptionId = useId()
-  // The managed provider sticks around after close so the exit animation has
-  // content; `manageOpen` alone drives visibility (the edit-sheet pattern).
   const [managedProvider, setManagedProvider] = useState<AiProviderConfig | null>(null)
-  const [manageOpen, setManageOpen] = useState(false)
+  // The last managed provider, so the exit animation keeps its content.
+  const shownProvider = useFrozen(managedProvider === null, managedProvider)
+  const shownIsDefault = useFrozen(
+    managedProvider === null,
+    managedProvider !== null && managedProvider.id === defaultProvider?.id,
+  )
 
   const { data: notes } = useQuery({
     queryKey: queryKeys.index.mobileNoteCount(graph?.root),
@@ -303,10 +319,8 @@ export function MobileSettings(): ReactElement {
     remote.remote.kind === 'https' &&
     remote.status.state === 'error' &&
     remote.status.errorKind === 'auth'
-  // The connect entry points are local-graph-only (iCloud sync and a Git remote
-  // are mutually exclusive per graph, Plan 21) and wait out the controller's
-  // `loading` phase so the rows never flash on a graph that turns out to be
-  // connected.
+  // iCloud sync and a Git remote are mutually exclusive per graph. Waiting out
+  // the `loading` phase keeps the rows from flashing on a connected graph.
   const canConnect = mobileStorageKind === 'local' && gitSync.phase === 'disconnected'
 
   // Stop syncing this graph: drop its remote. The local clone and every
@@ -345,7 +359,6 @@ export function MobileSettings(): ReactElement {
   return (
     <div className="flex h-full w-full flex-col pt-safe">
       <ChromeTopBar
-        align="center"
         back={() => (canBack ? back() : navigate({ kind: 'today' }))}
         title="Settings"
         hidesTabBar
@@ -360,6 +373,8 @@ export function MobileSettings(): ReactElement {
               onPress={() => navigate({ kind: 'settings', page: 'graphs' })}
             />
           </SettingsGroup>
+
+          <KeepDownloadedGroup />
 
           <SettingsGroup header="Appearance">
             <SettingsMenuRow
@@ -429,6 +444,8 @@ export function MobileSettings(): ReactElement {
             />
           </SettingsGroup>
 
+          <SemanticSearchGroup />
+
           {isIos ? (
             <SettingsGroup
               header="Quick notes"
@@ -444,19 +461,22 @@ export function MobileSettings(): ReactElement {
 
           <SettingsGroup
             header="AI"
-            footer="Keys stay in this device’s keychain and are never synced."
+            footer="Keys and ChatGPT sign-ins stay in this device’s keychain and are never synced."
           >
             {providers.map((provider) => (
               <SettingsNavRow
                 key={provider.id}
                 label={aiProvider(provider.provider).label}
                 value={aiProviderValue(provider, defaultProvider?.id ?? null)}
-                onPress={() => {
-                  setManagedProvider(provider)
-                  setManageOpen(true)
-                }}
+                onPress={() => setManagedProvider(provider)}
               />
             ))}
+            {isIos && !providers.some((provider) => provider.provider === 'chatgpt') ? (
+              <SettingsActionRow
+                label="Use your ChatGPT plan"
+                onPress={() => setChatGptTarget({ configId: null, forceConsent: false })}
+              />
+            ) : null}
             <SettingsActionRow label="Add AI provider" onPress={() => setAddProviderOpen(true)} />
             <SettingsNavRow
               label="System prompt"
@@ -473,19 +493,10 @@ export function MobileSettings(): ReactElement {
               <SettingsNavRow
                 key={prompt.id}
                 label={prompt.label}
-                onPress={() => {
-                  setEditingPrompt(prompt)
-                  setPromptOpen(true)
-                }}
+                onPress={() => setEditingPrompt(prompt)}
               />
             ))}
-            <SettingsActionRow
-              label="Add prompt"
-              onPress={() => {
-                setEditingPrompt('new')
-                setPromptOpen(true)
-              }}
-            />
+            <SettingsActionRow label="Add prompt" onPress={() => setEditingPrompt('new')} />
           </SettingsGroup>
 
           <SettingsGroup
@@ -507,6 +518,8 @@ export function MobileSettings(): ReactElement {
               onPress={() => setTranscriptionPromptOpen(true)}
             />
           </SettingsGroup>
+
+          <FailedTranscriptionsGroup />
 
           {remote !== null || canConnect ? (
             <SettingsGroup
@@ -613,7 +626,7 @@ export function MobileSettings(): ReactElement {
             </SettingsGroup>
           ) : null}
 
-          <SettingsGroup header="Feedback">
+          <SettingsGroup header="Feedback" footer={shareLogsAction.error}>
             {isIos ? <SettingsActionRow label="Rate Reflect" onPress={review.writeReview} /> : null}
             <SettingsActionRow
               label="Join the Discord community"
@@ -624,6 +637,13 @@ export function MobileSettings(): ReactElement {
               onPress={() => review.sendFeedback('github')}
             />
             <SettingsActionRow label="Email support" onPress={() => review.sendFeedback('email')} />
+            {isIos ? (
+              <SettingsActionRow
+                label="Share logs"
+                pending={shareLogsAction.pending}
+                onPress={() => void shareLogsAction.run(() => diagnostics.shareLogs())}
+              />
+            ) : null}
           </SettingsGroup>
 
           <SettingsGroup header="About">
@@ -696,7 +716,7 @@ export function MobileSettings(): ReactElement {
             setSheet(null)
           }
         }}
-        remoteUrl={sheet?.kind === 'host' ? sheet.remoteUrl : undefined}
+        remoteUrl={hostRemoteUrl}
       />
       <GithubSignInDrawer open={signInOpen} onOpenChange={setSignInOpen} />
       <AddAiProviderDrawer
@@ -705,14 +725,32 @@ export function MobileSettings(): ReactElement {
         onAdd={addProvider}
       />
       <AiProviderActionsDrawer
-        provider={managedProvider}
-        isDefault={managedProvider !== null && managedProvider.id === defaultProvider?.id}
-        open={manageOpen}
-        onOpenChange={setManageOpen}
+        provider={shownProvider}
+        isDefault={shownIsDefault}
+        open={managedProvider !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setManagedProvider(null)
+          }
+        }}
         onMakeDefault={makeDefault}
         onSetDefaultModel={setDefaultModel}
         onSetOpenAiRegion={setOpenAiRegion}
         onRemove={removeProvider}
+        onReconnect={(configId, forceConsent) => {
+          setManagedProvider(null)
+          setChatGptTarget({ configId, forceConsent })
+        }}
+      />
+      <ConnectChatGptDrawer
+        configId={shownChatGptTarget?.configId ?? null}
+        forceConsent={shownChatGptTarget?.forceConsent ?? false}
+        open={chatGptTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setChatGptTarget(null)
+          }
+        }}
       />
       <TextSettingDrawer
         title="System prompt"
@@ -754,9 +792,13 @@ export function MobileSettings(): ReactElement {
         onSave={(quickNoteParent) => settingsService.update({ quickNoteParent })}
       />
       <AiPromptDrawer
-        prompt={editingPrompt}
-        open={promptOpen}
-        onOpenChange={setPromptOpen}
+        prompt={shownPrompt}
+        open={editingPrompt !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingPrompt(null)
+          }
+        }}
         onSave={(draft) => {
           if (editingPrompt === 'new') {
             addPrompt(draft)

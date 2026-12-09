@@ -30,7 +30,7 @@
     "pinned": [
       {
         "path": "reflect-v2.md",
-        "title": "Reflect V2"
+        "title": "Reflect Open"
       }
     ],
     "graphName": "My Graph",
@@ -39,7 +39,8 @@
       {
         "type": "action",
         "id": "graphs",
-        "title": "Switch graph…"
+        "title": "Switch Graph…",
+        "destructive": false
       }
     ]
   },

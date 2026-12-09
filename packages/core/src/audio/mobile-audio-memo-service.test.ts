@@ -24,6 +24,7 @@ import {
   createTestActivityPort,
   createTestLoggerService,
   createTestNoteCreationService,
+  createTestNoteDocumentService,
   createTestNoteFileService,
   createTestProgressPort,
   createTestPlatformService,
@@ -79,7 +80,7 @@ function stagedFile(path: string, sessionStartedMs: number, end: boolean): Stage
 
 interface SetupOptions {
   providers?: AiProvidersState
-  isNativeShell?: boolean
+  isSwiftMobile?: boolean
 }
 
 async function setup(options?: SetupOptions) {
@@ -108,13 +109,14 @@ async function setup(options?: SetupOptions) {
   const clock = createTestClockService()
   const platform = createTestPlatformService({
     appPlatform: 'ios',
-    isNativeShell: options?.isNativeShell ?? true,
+    isSwiftMobile: options?.isSwiftMobile ?? true,
   })
   const listDirMock = vi.spyOn(noteFile, 'listDir')
   const aiCredentials = createAiCredentialService({ secretStore: createTestSecretStoreService() })
   const audioMemo = createAudioMemoService({
     assetStore,
     noteFile,
+    noteDocuments: createTestNoteDocumentService({ noteFile }),
     backlinkTarget: createBacklinkTargetService({
       noteFile,
       noteCreation: createTestNoteCreationService({ noteFile }),
@@ -122,6 +124,7 @@ async function setup(options?: SetupOptions) {
     transcription: createTestTranscriptionService(),
     transcriptEnrichment: createTranscriptEnrichmentService({
       languageModel: createTestLanguageModelService(),
+      logger,
     }),
     aiProviderConfig: createAiProviderConfigService({
       settings,
@@ -642,8 +645,8 @@ describe('MobileAudioMemoService.openSession', () => {
     expect(kit.count('start')).toBe(0)
   })
 
-  it('is unavailable outside the native shell, and nothing reaches the recorder', async () => {
-    const kit = await setup({ isNativeShell: false })
+  it('is unavailable outside the Swift shell, and nothing reaches the recorder', async () => {
+    const kit = await setup({ isSwiftMobile: false })
     const session = await kit.open()
     expect(session.get().available).toBe(false)
 

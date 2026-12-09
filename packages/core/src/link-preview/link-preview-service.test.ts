@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { createNoteDocumentService } from '../documents/note-document-service.ts'
-import { createOpenDocumentsService } from '../documents/open-documents-service.ts'
+import {
+  createTestNoteSessionService,
+  createTestNoteDocumentService,
+} from '../testing/documents.ts'
 import { createPrivacyService } from '../privacy/privacy-service.ts'
 import {
-  createTestFileChangeService,
   createTestGraphSessionService,
   createTestNoteFileService,
   createTestWebFetchService,
@@ -22,8 +23,8 @@ function setup(source: string) {
     icon: { [ICON]: ICON_SRC },
   })
   const linkPreview = createLinkPreviewService({
-    noteDocuments: createNoteDocumentService({
-      openDocuments: createOpenDocumentsService({ fileChanges: createTestFileChangeService() }),
+    noteDocuments: createTestNoteDocumentService({
+      noteSessions: createTestNoteSessionService(),
       noteFile,
       graphSession: createTestGraphSessionService({ graph: { generation: 3 } }),
     }),

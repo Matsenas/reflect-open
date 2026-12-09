@@ -1,5 +1,246 @@
 # Changelog
 
+## [0.22.0-beta.4](https://github.com/team-reflect/reflect-open/compare/v0.22.0-beta.3...v0.22.0-beta.4) (2026-12-05)
+
+
+### Features
+
+* **desktop:** install updates in the background ([#2467](https://github.com/team-reflect/reflect-open/issues/2467)) ([f97f154](https://github.com/team-reflect/reflect-open/commit/f97f154b83aac0816faefbe9aefafab564fc4f4a))
+* **desktop:** restore the caret when Back returns to a note ([#2464](https://github.com/team-reflect/reflect-open/issues/2464)) ([79d05bb](https://github.com/team-reflect/reflect-open/commit/79d05bb7bd9dc9dd8bd21a4399cf638e869a3e9b))
+* **desktop:** run the system `ssh` for SSH Git remotes ([#2479](https://github.com/team-reflect/reflect-open/issues/2479)) ([a82be1b](https://github.com/team-reflect/reflect-open/commit/a82be1be5b48fefac4a75e05c535b4e1716f5152))
+
+
+### Bug Fixes
+
+* remove the bottom fade from the wiki link hover preview ([#2468](https://github.com/team-reflect/reflect-open/issues/2468)) ([265800a](https://github.com/team-reflect/reflect-open/commit/265800a2b6b1d23091e641a2d42146b46b56e196))
+* send HTTPS Git through rustls on macOS, iOS and Linux ([#2478](https://github.com/team-reflect/reflect-open/issues/2478)) ([2661cd2](https://github.com/team-reflect/reflect-open/commit/2661cd2c4e7a89317ef255d30a86be278dcc78a5))
+
+## [0.22.0-beta.3](https://github.com/team-reflect/reflect-open/compare/v0.22.0-beta.2...v0.22.0-beta.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* **desktop:** put the caret at the end of the title on open ([#2463](https://github.com/team-reflect/reflect-open/issues/2463)) ([9ca2cc5](https://github.com/team-reflect/reflect-open/commit/9ca2cc5fca10928624b12c6191058fdc60cd7d91))
+
+## [0.22.0-beta.2](https://github.com/team-reflect/reflect-open/compare/v0.22.0-beta.1...v0.22.0-beta.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* keep Safari IME compositions alive ([#2460](https://github.com/team-reflect/reflect-open/issues/2460)) ([0399fd8](https://github.com/team-reflect/reflect-open/commit/0399fd8fd60a1800ed16d157be16868c01922cbd))
+
+## [0.22.0-beta.1](https://github.com/team-reflect/reflect-open/compare/v0.21.0...v0.22.0-beta.1) (2026-12-03)
+
+
+### Features
+
+* ask to keep iCloud notes downloaded ([#2454](https://github.com/team-reflect/reflect-open/issues/2454)) ([16ef930](https://github.com/team-reflect/reflect-open/commit/16ef93051f09544d5affaa7d56675f11a1bb3461))
+
+## [0.21.0-beta.14](https://github.com/team-reflect/reflect-open/compare/v0.21.0-beta.13...v0.21.0-beta.14) (2026-12-02)
+
+
+### Features
+
+* **mobile:** add full swipe delete to note rows ([#2447](https://github.com/team-reflect/reflect-open/issues/2447)) ([bce260e](https://github.com/team-reflect/reflect-open/commit/bce260e932794881f02718b4071c5d37f159e286))
+* share logs from Settings ([#2452](https://github.com/team-reflect/reflect-open/issues/2452)) ([fa661cd](https://github.com/team-reflect/reflect-open/commit/fa661cd7b0f82d2ff2f2367441a4a203a84bab3d))
+* use a ChatGPT plan for AI ([#2451](https://github.com/team-reflect/reflect-open/issues/2451)) ([072522a](https://github.com/team-reflect/reflect-open/commit/072522afe8e54d11f421115f5aaf1adedb743664))
+
+## [0.21.0-beta.13](https://github.com/team-reflect/reflect-open/compare/v0.21.0-beta.12...v0.21.0-beta.13) (2026-12-01)
+
+
+### Features
+
+* **mobile:** add full swipe to task rows ([#2430](https://github.com/team-reflect/reflect-open/issues/2430)) ([a28cfa2](https://github.com/team-reflect/reflect-open/commit/a28cfa2f0ff56e0b9f5adc45eebe94c9451393de))
+
+## [0.21.0-beta.12](https://github.com/team-reflect/reflect-open/compare/v0.21.0-beta.11...v0.21.0-beta.12) (2026-12-01)
+
+
+### Bug Fixes
+
+* **ios:** keep the iPad sidebar open in landscape windows ([#2441](https://github.com/team-reflect/reflect-open/issues/2441)) ([935ef4c](https://github.com/team-reflect/reflect-open/commit/935ef4cf6f19a0012f94d2bf7287eb51f2f22fd7))
+* **mobile:** send hardware keyboard arrows and Tab to the editor on iPad ([#2440](https://github.com/team-reflect/reflect-open/issues/2440)) ([2e84308](https://github.com/team-reflect/reflect-open/commit/2e843084098ea31eb51fa9594d3db4e2a5040c3c))
+
+## [0.21.0-beta.11](https://github.com/team-reflect/reflect-open/compare/v0.21.0-beta.10...v0.21.0-beta.11) (2026-12-01)
+
+
+### Features
+
+* **desktop:** add four commands to the macOS app menu ([#2427](https://github.com/team-reflect/reflect-open/issues/2427)) ([f22fb45](https://github.com/team-reflect/reflect-open/commit/f22fb4590339fa3371aba6ff4ba7f694f981287d))
+* list failed transcriptions in settings ([#2434](https://github.com/team-reflect/reflect-open/issues/2434)) ([1bfab2a](https://github.com/team-reflect/reflect-open/commit/1bfab2ad3b528982bb26917e08f1a2e05fc8314f))
+
+
+### Bug Fixes
+
+* show Transcribing only while a memo is processed ([#2431](https://github.com/team-reflect/reflect-open/issues/2431)) ([389a85e](https://github.com/team-reflect/reflect-open/commit/389a85e3d7728aad247e50c923a82be5f361ec8f))
+* stop one failed memo from blocking the rest ([#2432](https://github.com/team-reflect/reflect-open/issues/2432)) ([5765c37](https://github.com/team-reflect/reflect-open/commit/5765c371ba85789152e2e25bc4e785b3d4799e1d))
+
+## [0.21.0-beta.10](https://github.com/team-reflect/reflect-open/compare/v0.21.0-beta.9...v0.21.0-beta.10) (2026-11-30)
+
+
+### Bug Fixes
+
+* **mobile:** keep the Daily scroll position across navigation ([#2422](https://github.com/team-reflect/reflect-open/issues/2422)) ([c3b5b12](https://github.com/team-reflect/reflect-open/commit/c3b5b123b32a9a0e597b1b065343686ae84fdd8e))
+
+## [0.21.0-beta.9](https://github.com/team-reflect/reflect-open/compare/v0.21.0-beta.8...v0.21.0-beta.9) (2026-11-29)
+
+
+### Features
+
+* **mobile:** keep tab roots mounted across tab switches ([#2415](https://github.com/team-reflect/reflect-open/issues/2415)) ([92ab269](https://github.com/team-reflect/reflect-open/commit/92ab2693b14c5e7d5f1f1d051112bb212eeaee64))
+* **mobile:** make the web chrome follow the iOS shell ([#2419](https://github.com/team-reflect/reflect-open/issues/2419)) ([bc57ecc](https://github.com/team-reflect/reflect-open/commit/bc57ecca4e7d8414f4461e0af5e6cf748b6370ae))
+
+
+### Bug Fixes
+
+* **desktop:** run `reveal_main_window` off the main thread ([#2417](https://github.com/team-reflect/reflect-open/issues/2417)) ([fe32f95](https://github.com/team-reflect/reflect-open/commit/fe32f950d044480c4ea13e4c1e6da4554f67be5f))
+* keep closing sheets and loading lists stable ([#2420](https://github.com/team-reflect/reflect-open/issues/2420)) ([8b3aa71](https://github.com/team-reflect/reflect-open/commit/8b3aa71197457cd14caef2f1a5f30b828ec80292))
+* **mobile:** small web chrome fixes ([#2421](https://github.com/team-reflect/reflect-open/issues/2421)) ([889ff0c](https://github.com/team-reflect/reflect-open/commit/889ff0ce947b27a55c05b17e838d2bcb090ed3e6))
+
+## [0.21.0-beta.8](https://github.com/team-reflect/reflect-open/compare/v0.21.0-beta.7...v0.21.0-beta.8) (2026-11-29)
+
+
+### Features
+
+* **desktop:** keep the palette Ask row in view ([#2411](https://github.com/team-reflect/reflect-open/issues/2411)) ([a9b5f1b](https://github.com/team-reflect/reflect-open/commit/a9b5f1b3e6a3d537f3488621a6921e115c749d1e))
+* skip the loading screen on fast launches ([#2412](https://github.com/team-reflect/reflect-open/issues/2412)) ([66df38a](https://github.com/team-reflect/reflect-open/commit/66df38a870ea8a3d8d8d6344d82fecacc3dce3da))
+
+
+### Bug Fixes
+
+* **mobile:** re-read notes after a wipe or a skipped change ([#2407](https://github.com/team-reflect/reflect-open/issues/2407)) ([155a651](https://github.com/team-reflect/reflect-open/commit/155a65168af8bfdd69a7e199051f7238cf1e87e3))
+
+## [0.21.0-beta.7](https://github.com/team-reflect/reflect-open/compare/v0.21.0-beta.6...v0.21.0-beta.7) (2026-11-29)
+
+
+### Bug Fixes
+
+* **mobile:** skip notes a backfill already verified ([#2406](https://github.com/team-reflect/reflect-open/issues/2406)) ([481b1d9](https://github.com/team-reflect/reflect-open/commit/481b1d9e5a5fbbf272e4c49d569a41d310f9b860))
+
+## [0.21.0-beta.6](https://github.com/team-reflect/reflect-open/compare/v0.21.0-beta.5...v0.21.0-beta.6) (2026-11-29)
+
+
+### Bug Fixes
+
+* **mobile:** adjust swipe action animation ([#2397](https://github.com/team-reflect/reflect-open/issues/2397)) ([8451113](https://github.com/team-reflect/reflect-open/commit/84511131e478e6d8924cf6d633646f330b25f353))
+* **mobile:** hide semantic progress when no note needs embedding ([#2400](https://github.com/team-reflect/reflect-open/issues/2400)) ([8453978](https://github.com/team-reflect/reflect-open/commit/8453978e46d089b0597c06037a09b55fb542b2b2))
+* **mobile:** hide swipe pills until their animation starts ([#2395](https://github.com/team-reflect/reflect-open/issues/2395)) ([773f44a](https://github.com/team-reflect/reflect-open/commit/773f44aa33ba0f09047106e981b51034cbf56228))
+* **mobile:** report the files a reconcile wrote ([#2403](https://github.com/team-reflect/reflect-open/issues/2403)) ([ee07482](https://github.com/team-reflect/reflect-open/commit/ee074822e1d91cdbe4e7d1a0fb5a3a3a2a5ab332))
+* **mobile:** skip writes for unchanged embedding chunks ([#2402](https://github.com/team-reflect/reflect-open/issues/2402)) ([499ce2c](https://github.com/team-reflect/reflect-open/commit/499ce2c686ad76b2d69e956a47bec557d3d6baec))
+
+## [0.21.0-beta.5](https://github.com/team-reflect/reflect-open/compare/v0.21.0-beta.4...v0.21.0-beta.5) (2026-11-28)
+
+
+### Bug Fixes
+
+* fill virtual lists to the viewport bottom ([#2393](https://github.com/team-reflect/reflect-open/issues/2393)) ([c2478ee](https://github.com/team-reflect/reflect-open/commit/c2478ee614895bcb553702bcf764e95aac4cfff5))
+
+## [0.21.0-beta.4](https://github.com/team-reflect/reflect-open/compare/v0.21.0-beta.3...v0.21.0-beta.4) (2026-11-28)
+
+
+### Features
+
+* **mobile:** keep the screen on while semantic search indexes ([#2389](https://github.com/team-reflect/reflect-open/issues/2389)) ([c348dbb](https://github.com/team-reflect/reflect-open/commit/c348dbb91fbb5d5ca6866555023062bb557498db))
+
+## [0.21.0-beta.3](https://github.com/team-reflect/reflect-open/compare/v0.21.0-beta.2...v0.21.0-beta.3) (2026-11-28)
+
+
+### Features
+
+* ask before cellular model downloads ([#2386](https://github.com/team-reflect/reflect-open/issues/2386)) ([8d372d2](https://github.com/team-reflect/reflect-open/commit/8d372d23c1c805ffccbc044061877cea9d4c53d7))
+* **desktop:** embed with llama.cpp and EmbeddingGemma ([#2370](https://github.com/team-reflect/reflect-open/issues/2370)) ([e6bb3a1](https://github.com/team-reflect/reflect-open/commit/e6bb3a1fd342bf20d195c2d4a11dcc977ac641ed))
+* **mobile:** semantic search on iOS ([#2381](https://github.com/team-reflect/reflect-open/issues/2381)) ([fcefe33](https://github.com/team-reflect/reflect-open/commit/fcefe33e9eb5c7f52a501b11f9c50fdacfd13c66))
+* **mobile:** use hybrid search in the All tab and chat ([#2383](https://github.com/team-reflect/reflect-open/issues/2383)) ([1636799](https://github.com/team-reflect/reflect-open/commit/16367998b75d9c08b7659a5c40793a09482ff757))
+
+## [0.21.0-beta.2](https://github.com/team-reflect/reflect-open/compare/v0.21.0-beta.1...v0.21.0-beta.2) (2026-11-27)
+
+
+### Features
+
+* **desktop:** add a context menu to note rows ([#2357](https://github.com/team-reflect/reflect-open/issues/2357)) ([bc029a4](https://github.com/team-reflect/reflect-open/commit/bc029a46b3a639fba4f22edefc11b7df62d9f3ea))
+* **desktop:** add a context menu to task rows ([#2355](https://github.com/team-reflect/reflect-open/issues/2355)) ([011acb1](https://github.com/team-reflect/reflect-open/commit/011acb10158552e1c0b537797f47f3f1ee55d7b9))
+
+
+### Bug Fixes
+
+* drop the asset name probe cap ([#2369](https://github.com/team-reflect/reflect-open/issues/2369)) ([df7e195](https://github.com/team-reflect/reflect-open/commit/df7e195513b94679004bb6769fa587914a5e1400))
+* use Title Case for menu items and per-platform reveal labels ([#2371](https://github.com/team-reflect/reflect-open/issues/2371)) ([d694d1d](https://github.com/team-reflect/reflect-open/commit/d694d1da236db855198fefe1193d0cad6da3f250))
+
+## [0.21.0-beta.1](https://github.com/team-reflect/reflect-open/compare/v0.20.0...v0.21.0-beta.1) (2026-11-27)
+
+
+### Features
+
+* draw context menus in a plain browser ([#2361](https://github.com/team-reflect/reflect-open/issues/2361)) ([36449bc](https://github.com/team-reflect/reflect-open/commit/36449bcf0f3bfced424f6e5f37c0d1faa7e5146d))
+
+
+### Bug Fixes
+
+* create linked daily notes only in the session graph ([#2358](https://github.com/team-reflect/reflect-open/issues/2358)) ([8746729](https://github.com/team-reflect/reflect-open/commit/8746729a13e361b6df551eb091f16f8027733a4f))
+* **desktop:** hide the webview context menu outside text ([#2353](https://github.com/team-reflect/reflect-open/issues/2353)) ([a58d258](https://github.com/team-reflect/reflect-open/commit/a58d258cd476023a75b1c5dbfc3685d2cd69fb3d))
+* **mobile:** draw the swipe row edge on both sides ([#2347](https://github.com/team-reflect/reflect-open/issues/2347)) ([a8e031b](https://github.com/team-reflect/reflect-open/commit/a8e031b2761d3c7e1bac3650030a9f11552d32d8))
+* **mobile:** keep a later swipe from reopening a swipe row ([#2348](https://github.com/team-reflect/reflect-open/issues/2348)) ([61bbc00](https://github.com/team-reflect/reflect-open/commit/61bbc00d558f55b4249d5db4f898c688d04bf690))
+* show backlinks on a linked day that has no note yet ([#2352](https://github.com/team-reflect/reflect-open/issues/2352)) ([6daa992](https://github.com/team-reflect/reflect-open/commit/6daa992198e367796ff64d3439a8b1c544762dfa))
+
+## [0.20.0-beta.7](https://github.com/team-reflect/reflect-open/compare/v0.20.0-beta.6...v0.20.0-beta.7) (2026-11-26)
+
+
+### Bug Fixes
+
+* **mobile:** apply a held row placement when a mouse press ends ([#2344](https://github.com/team-reflect/reflect-open/issues/2344)) ([cbf03f9](https://github.com/team-reflect/reflect-open/commit/cbf03f99cbad419064889753b8873513a190158e))
+* **mobile:** show swipe row actions during a trackpad swipe ([#2345](https://github.com/team-reflect/reflect-open/issues/2345)) ([a327893](https://github.com/team-reflect/reflect-open/commit/a327893a7b26f8001b672eda5b5cd2a26844c734))
+
+## [0.20.0-beta.6](https://github.com/team-reflect/reflect-open/compare/v0.20.0-beta.5...v0.20.0-beta.6) (2026-11-26)
+
+
+### Bug Fixes
+
+* keep a note's session when its view unmounts ([#2335](https://github.com/team-reflect/reflect-open/issues/2335)) ([7b91b57](https://github.com/team-reflect/reflect-open/commit/7b91b5776fa237b7e1749ec8bacd76a461662c9f))
+* make the task group header and its add button larger ([#2330](https://github.com/team-reflect/reflect-open/issues/2330)) ([17c7007](https://github.com/team-reflect/reflect-open/commit/17c7007d60754ece52ec73d7931dfcc911ffffa1))
+* **mobile:** give a swiped row a soft shadow ([#2331](https://github.com/team-reflect/reflect-open/issues/2331)) ([113a68d](https://github.com/team-reflect/reflect-open/commit/113a68d75277b5c1f0e470257a53955eea5fa776))
+* **mobile:** size a swipe action button to its content ([#2333](https://github.com/team-reflect/reflect-open/issues/2333)) ([5579c14](https://github.com/team-reflect/reflect-open/commit/5579c1497e32323ca30bcae4e35406eea15513f6))
+
+## [0.20.0-beta.5](https://github.com/team-reflect/reflect-open/compare/v0.20.0-beta.4...v0.20.0-beta.5) (2026-11-25)
+
+
+### Features
+
+* **mobile:** iOS-style pill actions for swipe rows ([#2320](https://github.com/team-reflect/reflect-open/issues/2320)) ([8170934](https://github.com/team-reflect/reflect-open/commit/817093494eaed90b8d0395ec476db74829b8ca27))
+
+
+### Bug Fixes
+
+* **core:** retry a failed note save once ([#2316](https://github.com/team-reflect/reflect-open/issues/2316)) ([9651483](https://github.com/team-reflect/reflect-open/commit/9651483378cb9eec12bc0be358b0d9a28ef373e2))
+* **core:** retry every failed note save once ([#2318](https://github.com/team-reflect/reflect-open/issues/2318)) ([e94d1c7](https://github.com/team-reflect/reflect-open/commit/e94d1c7d7105fd8cdba5da56d1b53e5f6fa9b52c))
+* virtualize the Tasks list ([#2319](https://github.com/team-reflect/reflect-open/issues/2319)) ([33343f9](https://github.com/team-reflect/reflect-open/commit/33343f94cd5df01ccbec87d96f0920c02f8f3056))
+
+## [0.20.0-beta.4](https://github.com/team-reflect/reflect-open/compare/v0.20.0-beta.3...v0.20.0-beta.4) (2026-11-23)
+
+
+### Bug Fixes
+
+* **cli:** keep private paths out of the ambiguity note ([#2306](https://github.com/team-reflect/reflect-open/issues/2306)) ([a2c2995](https://github.com/team-reflect/reflect-open/commit/a2c2995191fe6ef8e2610c9784b595e0f02ce459))
+* **cli:** treat an older index as unusable ([#2303](https://github.com/team-reflect/reflect-open/issues/2303)) ([0ab9153](https://github.com/team-reflect/reflect-open/commit/0ab91536eeba41d6a279eecb784d7eea67672695))
+* **mobile:** keep the daily page after the app is hidden ([#2314](https://github.com/team-reflect/reflect-open/issues/2314)) ([0d0f3a0](https://github.com/team-reflect/reflect-open/commit/0d0f3a02b3c61a5e0e290f58eadfb97ad5c6c26e))
+
+## [0.20.0-beta.3](https://github.com/team-reflect/reflect-open/compare/v0.20.0-beta.2...v0.20.0-beta.3) (2026-11-23)
+
+
+### Features
+
+* **cli:** add `reflect tasks` command ([#2302](https://github.com/team-reflect/reflect-open/issues/2302)) ([f338d44](https://github.com/team-reflect/reflect-open/commit/f338d4454367f4f0f66cdd42b3d7c6f46e15a334))
+
+## [0.20.0-beta.2](https://github.com/team-reflect/reflect-open/compare/v0.20.0-beta.1...v0.20.0-beta.2) (2026-11-23)
+
+
+### Features
+
+* print the current note ([#2297](https://github.com/team-reflect/reflect-open/issues/2297)) ([bd4d9fc](https://github.com/team-reflect/reflect-open/commit/bd4d9fcee3ec7b7d53d687c5ae6bfe152096f9d7))
+
+
+### Bug Fixes
+
+* repair a corrupt index file in place ([#2299](https://github.com/team-reflect/reflect-open/issues/2299)) ([a477b6d](https://github.com/team-reflect/reflect-open/commit/a477b6dbd76f0cf71a90054856d6ee05c1506aaf))
+
 ## [0.20.0-beta.1](https://github.com/team-reflect/reflect-open/compare/v0.19.1...v0.20.0-beta.1) (2026-11-22)
 
 

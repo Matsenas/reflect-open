@@ -1,45 +1,58 @@
-import { useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { dateAtIndex } from '@reflect/app'
+import { dailyPath } from '@reflect/core'
 import { DaySlide } from '@/mobile/day-slide.tsx'
 import { useKeyboardVisible } from '@/mobile/use-keyboard.ts'
 import { useDayCarousel } from '@/mobile/use-day-carousel.ts'
 import { cn } from '@/lib/utils.ts'
+import { useCoreServices } from '@/services/services-provider.tsx'
+import { range } from '@ocavue/utils'
 
 interface DayCarouselProps {
-  /** The selected day (from the route). Drives the carousel position. */
+  /**
+   * The selected day (from the route). Drives the carousel position.
+   */
   date: string
-  /** Identity of the route arrival that owns the selected day. */
+  /**
+   * Identity of the route arrival that owns the selected day.
+   */
   navigationKey: string
-  /** Today's live ISO date — tints today's date heading, as on desktop. */
+  /**
+   * Today's live ISO date. Tints today's date heading, as on desktop.
+   */
   today: string
   /**
    * Bumped on an explicit re-arrival at the shown day (Daily tab / Today tap
    * while already there): the selected slide re-anchors to the top.
    */
   scrollResetSeq: number
-  /** The selected daily note that should receive editor focus, if any. */
+  /**
+   * The selected daily note that should receive editor focus, if any.
+   */
   focusDate: string | null
-  /** Called once the requested daily editor has focused. */
+  /**
+   * Called once the requested daily editor has focused.
+   */
   onFocusConsumed: () => void
-  /** Settle on a day — the parent turns this into a daily-route navigation. */
+  /**
+   * Settle on a day. The parent turns this into a daily-route navigation.
+   */
   onSelect: (date: string) => void
   /**
    * The day nearest the scroller during a swipe, announced as the swipe passes
-   * half a page — for chrome (the calendar strip and its month title) that
-   * should move with the gesture, ahead of the route. The key identifies the
-   * source arrival so the receiver can reject stale updates.
+   * half a page, ahead of the route. The key identifies the source arrival, so
+   * the receiver can reject stale updates.
    */
   onTarget: (date: string, navigationKey: string) => void
 }
 
 /**
- * V1's swipeable day carousel: horizontal paging between daily notes. The slide
- * window, scroller position, and route↔slide sync all live in
- * {@link useDayCarousel}; this component renders a native horizontal scroller
- * with one empty snap cell per day, and a {@link DaySlide} over each cell in
- * the mounted range. Each day's scroll offset
- * lives in a carousel-owned map so it survives its slide unmounting (V1's
- * per-slide scroll preservation).
+ * Reflect Classic's swipeable day carousel: horizontal paging between daily
+ * notes. {@link useDayCarousel} owns the slide window, the scroller position,
+ * and the route-to-slide sync. This component renders a native horizontal
+ * scroller with one empty snap cell per day and a {@link DaySlide} over each
+ * mounted cell. Each day's scroll offset lives in a carousel-owned map, so it
+ * survives its slide unmounting.
  */
 export function DayCarousel({
   date,
@@ -69,10 +82,18 @@ export function DayCarousel({
       />
     ))
   }, [dayWindow])
-  const mountedIndexes = Array.from(
-    { length: mountedRange.high - mountedRange.low + 1 },
-    (_, offset) => mountedRange.low + offset,
-  )
+  const mountedIndexes = range(mountedRange.low, mountedRange.high + 1)
+
+  // The days next to the mounted range load ahead: a swipe mounts a slide whose note is ready.
+  const { noteSessions } = useCoreServices()
+  const { low, high } = mountedRange
+  useEffect(() => {
+    for (const index of [low - 1, high + 1]) {
+      if (index >= 0 && index < dayWindow.count) {
+        noteSessions.prefetch(dailyPath(dateAtIndex(dayWindow, index)))
+      }
+    }
+  }, [noteSessions, dayWindow, low, high])
 
   return (
     <div
@@ -80,7 +101,7 @@ export function DayCarousel({
       data-scroll-x
       className={cn(
         'pager-x min-h-0 flex-1',
-        // No swiping between days while the software keyboard is up (V1
+        // No swiping between days while the software keyboard is up (Reflect Classic
         // parity: horizontal drags would fight text selection and the caret).
         keyboardVisible ? 'overflow-x-hidden' : 'overflow-x-auto',
       )}

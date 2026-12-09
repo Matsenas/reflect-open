@@ -1,5 +1,4 @@
 import type { Store, Unlisten } from '@reflect/core'
-import type { DayScrollPosition } from '../daily/day-window.ts'
 import {
   normalizeRoute,
   ROUTE_META,
@@ -10,37 +9,56 @@ import {
 } from './route.ts'
 
 /**
- * The app's navigation history (Plan 06): a stack over typed {@link Route}s —
- * no URL, no dependency. `navigate` pushes (truncating any forward entries,
- * like a browser) or, with `replace`, swaps the current entry and keeps the
- * forward entries; `back`/`forward` move the cursor.
+ * The app's navigation history: a stack over typed {@link Route}s, with no
+ * URL. `navigate` pushes (truncating any forward entries, like a browser) or,
+ * with `replace`, swaps the current entry and keeps the forward entries;
+ * `back`/`forward` move the cursor.
  *
- * Each history entry can carry a **scroll position** (Plan 06b): views report
- * theirs via `saveScrollState` (never notifies subscribers — safe from scroll
- * handlers) and read `savedScroll()` after a back/forward restores an entry.
- * Plain views save a pixel offset; the daily stream saves a {@link DayScrollPosition}.
+ * Each history entry can carry a **scroll position**: views report theirs via
+ * `saveScroll` (never notifies subscribers, so scroll handlers may call it)
+ * and read `loadScroll()` after a back/forward restores an entry. Plain views
+ * save a pixel offset; the daily stream and the Tasks list save an
+ * {@link ItemScrollPosition}.
+ *
+ * Each history entry can also carry an editor **selection**: a note view
+ * saves its caret when it leaves and reads it back after a back/forward. An
+ * explicit arrival clears it.
  *
  * Long-lived surfaces (the daily stream, shared by the today/daily routes,
- * and the All and Tasks lists) additionally keep a **surface position** — the
- * last reported position, independent of any history entry — so a section
- * return can resume the surface where the user left it (`selectSection`)
- * even though it lands on a fresh entry.
+ * and the All and Tasks lists) also keep a **surface position**: the last
+ * reported position, independent of any history entry. A section return
+ * (`selectSection`) resumes the surface there even though it lands on a fresh entry.
  */
 
 /**
- * A view's saved scroll position: a pixel offset, or a daily-stream day.
+ * A list's scroll position: the item at the viewport top, by its key, and
+ * pixels into it. The daily stream's key is the day's ISO date.
  */
-export type ScrollPosition = number | DayScrollPosition
+export interface ItemScrollPosition {
+  readonly key: string
+  readonly offset: number
+}
+
+/**
+ * A view's saved scroll position: a pixel offset, or a list item.
+ */
+export type ScrollPosition = number | ItemScrollPosition
+
+/**
+ * An editor selection, in the editor's JSON form.
+ */
+export interface SelectionPosition {
+  readonly type: string
+  readonly anchor: number
+  readonly head: number
+}
 
 export interface NavigateOptions {
   /**
-   * Ask the destination to focus its primary input on arrival — see
-   * {@link NavigationState.arrivalFocusEditor}. Consumed by the daily surfaces —
-   * the mobile Daily-tab double-tap and desktop's stream (⌘D, the sidebar's
-   * Daily notes row), which land the caret at the end of the day's content
-   * (append-style capture) — and by the mobile All, Tasks, and Chat tabs,
-   * whose double-taps focus their primary inputs; desktop's note route
-   * autofocuses every arrival and ignores it.
+   * Ask the destination to focus its primary input on arrival; see
+   * {@link NavigationState.arrivalFocusEditor}. The daily surfaces land the
+   * caret at the end of the day's content. Desktop's note route autofocuses
+   * every arrival and ignores it.
    */
   focusEditor?: boolean
   /**
@@ -57,45 +75,52 @@ export interface NavigateOptions {
 }
 
 /**
-
- * An immutable snapshot of the history position; replaced on every change.
-
+ * An immutable snapshot of one history entry.
  */
-export interface NavigationState {
+export interface NavigationEntry {
   readonly route: Route
   /**
-   * Stable identity of the current history entry (changes on back/forward).
+   * Stable identity of the history entry.
    */
   readonly entryId: number
   /**
-   * Increments on every `navigate` call — including a no-op re-navigation to
-   * the current route — so views can re-anchor on explicit intent (e.g. ⌘D
-   * while already on today re-scrolls the stream to today).
+   * The number of the latest `navigate` that landed on this entry, including
+   * a no-op re-navigation to its route, so views can re-anchor on explicit
+   * intent (e.g. ⌘D while already on today re-scrolls the stream to today).
+   * Every arrival takes a new number, so no two entries share one.
    */
   readonly arrivalSeq: number
   /**
    * True when the latest arrival asked the destination to focus its primary
    * input (`navigate(route, { focusEditor: true })`). Only explicit capture
-   * gestures request it — the mobile Daily-, All-, Tasks-, and Chat-tab
-   * double-taps, desktop's ⌘D and sidebar Daily notes row — while note
-   * navigations (wiki links, backlinks, back/forward) stay calm so the
-   * keyboard never rises mid-arrival.
-   * One-shot by construction: the next navigate overwrites it and history
-   * moves clear it, so it can never leak onto a later, unrelated arrival.
+   * gestures request it. Note navigations (wiki links, backlinks,
+   * back/forward) stay calm, so the keyboard never rises mid-arrival.
+   * One-shot: the next navigate overwrites it and history moves clear it.
    */
   readonly arrivalFocusEditor: boolean
-  readonly canBack: boolean
-  readonly canForward: boolean
   /**
-   * The route `back()` would land on — the entry just below the current one —
-   * or `null` at the bottom of the stack. The mobile stack renders it beneath
-   * a pushed note so the back-swipe gesture reveals a live screen.
+   * True when the latest arrival asked the view to go to its target. False
+   * for a section return, where the view stays where the user left it, and
+   * after a history move.
    */
-  readonly backRoute: Route | null
+  readonly arrivalReanchor: boolean
+  readonly canBack: boolean
   /**
-   * The section of the current history entry, fixed when the entry was pushed.
+   * The section of the history entry, fixed when the entry was pushed.
    */
   readonly section: Section
+}
+
+/**
+ * An immutable snapshot of the history position: the current entry and the
+ * state around it. Replaced on every change.
+ */
+export interface NavigationState extends NavigationEntry {
+  readonly canForward: boolean
+  /**
+   * The entry `back()` would land on, or `null` at the bottom of the stack.
+   */
+  readonly back: NavigationEntry | null
 }
 
 /**
@@ -132,23 +157,29 @@ export interface NavigationService extends Store<NavigationState> {
   /**
    * Record a view's scroll position on its history entry (the current one by default).
    */
-  saveScrollState(position: ScrollPosition, at?: NavigationPosition): void
+  saveScroll(position: ScrollPosition, at?: NavigationPosition): void
   /**
-   * Discard a view's saved scroll positions — its history entry's and, when the
-   * route belongs to a long-lived surface, the surface's too — so the view
-   * re-anchors when revisited through **any** door (⌘[ back or a
-   * Daily section return alike).
+   * Discard a view's saved scroll positions (its history entry's and, for a
+   * long-lived surface, the surface's too), so the view re-anchors when
+   * revisited by back or by a section return.
    */
-  clearScrollState(at?: NavigationPosition): void
+  clearScroll(at?: NavigationPosition): void
   /**
    * The entry's recorded position (present when revisited), or `null`.
    */
-  savedScroll(at?: NavigationPosition): ScrollPosition | null
+  loadScroll(at?: NavigationPosition): ScrollPosition | null
   /**
-   * A note file moved (Plan 17): rewrite every history entry that points at
-   * the old path — the current route follows the file without an arrival
-   * (same entry ids, so scroll positions and back/forward stay intact), and a
-   * back-nav can never land on a path that no longer exists.
+   * Record a view's editor selection on its history entry (the current one by default).
+   */
+  saveSelection(selection: SelectionPosition, at?: NavigationPosition): void
+  /**
+   * The entry's recorded selection (present when revisited), or `null`.
+   */
+  loadSelection(at?: NavigationPosition): SelectionPosition | null
+  /**
+   * A note file moved: rewrite every history entry that points at the old
+   * path. The current route follows the file without an arrival (same entry
+   * ids, so scroll positions and back/forward stay intact).
    */
   noteMoved(from: string, to: string): void
   /**
@@ -159,9 +190,10 @@ export interface NavigationService extends Store<NavigationState> {
   /**
    * Start a fresh history on `initialRoute` (today by default) in
    * `initialSection` (by default the section whose root it shows, else
-   * Daily), dropping every entry and scroll position: switching graphs must
-   * not carry the old graph's history. The view tree that mounts for the new history calls this while it
-   * renders, so subscribers are not notified; read `get()` afterwards.
+   * Daily), dropping every entry and scroll position, so a new graph starts
+   * without the old graph's history. The view tree that mounts for the new
+   * history calls this while it renders, so subscribers are not notified;
+   * read `get()` afterwards.
    */
   reset(initialRoute?: Route, initialSection?: Section): void
   /**
@@ -185,6 +217,22 @@ interface HistoryEntry {
   id: number
   route: Route
   section: Section
+  arrivalSeq: number
+  focusEditor: boolean
+  reanchor: boolean
+  selection: SelectionPosition | null
+}
+
+function createEntry(id: number, route: Route, section: Section): HistoryEntry {
+  return {
+    id,
+    route,
+    section,
+    arrivalSeq: 0,
+    focusEditor: false,
+    reanchor: false,
+    selection: null,
+  }
 }
 
 /**
@@ -214,24 +262,11 @@ class NavigationServiceImpl implements NavigationService {
   #chatSection: Section = 'chat'
   #index = 0
   #arrivalSeq = 0
-  #arrivalFocusEditor = false
   #nextId = 0
   #revision = 0
-  /**
-   * Scroll positions by entry id.
-   */
   readonly #scrollById = new Map<number, ScrollPosition>()
-  /**
-   * Last position per long-lived surface, independent of history entries.
-   */
   readonly #scrollBySurface = new Map<string, ScrollPosition>()
-  /**
-   * The screen each section showed last.
-   */
   readonly #lastBySection = new Map<Section, Route>()
-  /**
-   * The root screen each section showed last.
-   */
   readonly #rootBySection = new Map<Section, Route>()
   // Not a `WritableStore`: `reset` replaces the state without notifying,
   // because it runs while a view tree renders.
@@ -289,19 +324,18 @@ class NavigationServiceImpl implements NavigationService {
     const target = normalizeRoute(route)
     const surface = ROUTE_META[target.kind].scrollSurface
     const currentEntry = this.#stack[this.#index]!
-    // A surface restore only means something when coming from OFF the surface;
-    // the Daily tab clicked while already on the stream is an explicit
-    // re-anchor request, exactly like ⌘D.
+    // A surface restore applies only when arriving from off the surface. The
+    // Daily tab clicked while already on the stream is an explicit re-anchor,
+    // like ⌘D.
     const returning =
       restoreSurface &&
       surface !== null &&
       ROUTE_META[currentEntry.route.kind].scrollSurface !== surface
     const restored = returning ? this.#scrollBySurface.get(surface) : undefined
     if (surface !== null && restored === undefined) {
-      // An explicit arrival re-anchors the surface, making its saved position
-      // stale — drop it so a later Daily section return re-anchors too instead of
-      // resurrecting the pre-arrival position. Scrolling after the arrival
-      // repopulates it.
+      // An explicit arrival re-anchors the surface, so its saved position is
+      // stale. Dropping it makes a later section return re-anchor too.
+      // Scrolling after the arrival repopulates it.
       this.#scrollBySurface.delete(surface)
     }
     const section = options?.section ?? this.#sectionFor(target) ?? currentEntry.section
@@ -310,9 +344,8 @@ class NavigationServiceImpl implements NavigationService {
       if (restored !== undefined) {
         this.#scrollById.set(currentEntry.id, restored)
       } else {
-        // No stack growth — but this is still an explicit arrival: forget the
-        // entry's saved position so the view re-anchors to its target instead of
-        // restoring the old scroll position.
+        // Still an explicit arrival: forget the entry's saved position so the
+        // view re-anchors to its target.
         this.#scrollById.delete(currentEntry.id)
       }
     } else {
@@ -339,15 +372,15 @@ class NavigationServiceImpl implements NavigationService {
       } else {
         const id = this.#nextId++
         if (restored !== undefined) {
-          this.#scrollById.set(id, restored) // seed the fresh entry with the surface position
+          this.#scrollById.set(id, restored)
         }
-        const entry = { id, route: target, section }
+        const entry = createEntry(id, target, section)
         if (replace) {
           this.#scrollById.delete(currentEntry.id)
           this.#stack = this.#stack.with(this.#index, entry)
         } else {
           for (const dropped of this.#stack.slice(this.#index + 1)) {
-            this.#scrollById.delete(dropped.id) // truncated branch — free its positions
+            this.#scrollById.delete(dropped.id)
           }
           this.#stack = [...this.#stack.slice(0, this.#index + 1), entry]
           this.#index = this.#stack.length - 1
@@ -355,34 +388,45 @@ class NavigationServiceImpl implements NavigationService {
       }
     }
     this.#arrivalSeq += 1
-    this.#arrivalFocusEditor = options?.focusEditor === true
+    const arrived = this.#stack[this.#index]!
+    arrived.arrivalSeq = this.#arrivalSeq
+    arrived.focusEditor = options?.focusEditor ?? false
+    arrived.reanchor = !returning
+    arrived.selection = null
+  }
+
+  /**
+   * Land on the entry at `index` through a history move, which asks nothing
+   * of the view.
+   */
+  #moveTo(index: number): void {
+    this.#revision += 1
+    this.#index = index
+    const landed = this.#stack[index]!
+    landed.focusEditor = false
+    landed.reanchor = false
+    this.#publish()
   }
 
   back(): void {
     if (this.#index === 0) {
-      return // nothing behind us — must not advance the navigation revision
+      return // A move at the boundary does not advance the navigation revision.
     }
-    this.#revision += 1
-    this.#arrivalFocusEditor = false // history moves are never focus arrivals
-    this.#index -= 1
-    this.#publish()
+    this.#moveTo(this.#index - 1)
   }
 
   forward(): void {
     if (this.#index >= this.#stack.length - 1) {
       return
     }
-    this.#revision += 1
-    this.#arrivalFocusEditor = false
-    this.#index += 1
-    this.#publish()
+    this.#moveTo(this.#index + 1)
   }
 
   navigationRevision(): number {
     return this.#revision
   }
 
-  saveScrollState(position: ScrollPosition, at: NavigationPosition = this.#state): void {
+  saveScroll(position: ScrollPosition, at: NavigationPosition = this.#state): void {
     this.#scrollById.set(at.entryId, position)
     const surface = ROUTE_META[at.route.kind].scrollSurface
     if (surface !== null) {
@@ -390,7 +434,7 @@ class NavigationServiceImpl implements NavigationService {
     }
   }
 
-  clearScrollState(at: NavigationPosition = this.#state): void {
+  clearScroll(at: NavigationPosition = this.#state): void {
     this.#scrollById.delete(at.entryId)
     const surface = ROUTE_META[at.route.kind].scrollSurface
     if (surface !== null) {
@@ -398,8 +442,19 @@ class NavigationServiceImpl implements NavigationService {
     }
   }
 
-  savedScroll(at: NavigationPosition = this.#state): ScrollPosition | null {
+  loadScroll(at: NavigationPosition = this.#state): ScrollPosition | null {
     return this.#scrollById.get(at.entryId) ?? null
+  }
+
+  saveSelection(selection: SelectionPosition, at: NavigationPosition = this.#state): void {
+    const entry = this.#stack.find((entry) => entry.id === at.entryId)
+    if (entry) {
+      entry.selection = selection
+    }
+  }
+
+  loadSelection(at: NavigationPosition = this.#state): SelectionPosition | null {
+    return this.#stack.find((entry) => entry.id === at.entryId)?.selection ?? null
   }
 
   noteMoved(from: string, to: string): void {
@@ -450,17 +505,25 @@ class NavigationServiceImpl implements NavigationService {
     return route.kind === 'chat' ? this.#chatSection : rootSectionForRoute(route)
   }
 
-  #snapshot(): NavigationState {
-    const entry = this.#stack[this.#index]!
+  #snapshotEntry(index: number): NavigationEntry {
+    const entry = this.#stack[index]!
     return {
       route: entry.route,
       entryId: entry.id,
-      arrivalSeq: this.#arrivalSeq,
-      arrivalFocusEditor: this.#arrivalFocusEditor,
-      canBack: this.#index > 0,
-      canForward: this.#index < this.#stack.length - 1,
-      backRoute: this.#index > 0 ? this.#stack[this.#index - 1]!.route : null,
+      arrivalSeq: entry.arrivalSeq,
+      arrivalFocusEditor: entry.focusEditor,
+      arrivalReanchor: entry.reanchor,
+      canBack: index > 0,
       section: entry.section,
+    }
+  }
+
+  #snapshot(): NavigationState {
+    const back = this.#index > 0 ? this.#snapshotEntry(this.#index - 1) : null
+    return {
+      ...this.#snapshotEntry(this.#index),
+      canForward: this.#index < this.#stack.length - 1,
+      back,
     }
   }
 
@@ -468,10 +531,9 @@ class NavigationServiceImpl implements NavigationService {
     this.#nextId = 0
     const route = normalizeRoute(initialRoute)
     const section = initialSection ?? this.#sectionFor(route) ?? 'daily'
-    this.#stack = [{ id: this.#nextId++, route, section }]
+    this.#stack = [createEntry(this.#nextId++, route, section)]
     this.#index = 0
     this.#arrivalSeq = 0
-    this.#arrivalFocusEditor = false
     this.#scrollById.clear()
     this.#scrollBySurface.clear()
     this.#lastBySection.clear()

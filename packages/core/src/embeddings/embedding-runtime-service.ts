@@ -9,9 +9,7 @@ import { isDeepEqual } from '@ocavue/utils'
 export type { EmbedProgress, EmbedStatus } from '@reflect/types'
 
 /**
-
  * Byte counts for an active model download; absent until it starts.
-
  */
 const embedProgressSchema: z.ZodType<EmbedProgress> = z.object({
   /**
@@ -39,21 +37,23 @@ const embedStatusSchema: z.ZodType<EmbedStatus> = z.discriminatedUnion('status',
 ])
 
 /**
- * The local embedding model (Plan 09): download, load, status, and text
+ * The local embedding model: download, load, status, and text
  * vectors. Platforms without a runtime answer `unsupported`. As a store, it
  * holds the last observed status (events and polls), `uninitialized` before
  * the first one; it listens for status events only while subscribed.
  */
 export interface EmbeddingRuntimeService extends Store<EmbedStatus> {
-  /**
-   * Poll the runtime status.
-   */
   status(): Promise<EmbedStatus>
   /**
    * Load (downloading on first use) the model. Resolves with the outcome, or
    * with `loading` when another caller's load is in flight.
    */
   ensure(): Promise<EmbedStatus>
+  /**
+   * Whether the model file is on disk, so {@link ensure} loads it without a
+   * download.
+   */
+  modelDownloaded(): Promise<boolean>
   /**
    * Resolve once the runtime leaves `uninitialized` / `loading`, starting
    * from `initial` (usually what {@link ensure} returned).
@@ -65,9 +65,14 @@ export interface EmbeddingRuntimeService extends Store<EmbedStatus> {
    */
   retry(): Promise<EmbedStatus>
   /**
-   * Embed `texts` into 384-dim vectors. Rejects unless the status is `ready`.
+   * Embed a search query into a unit vector. Rejects unless the status is
+   * `ready`.
    */
-  embedTexts(texts: readonly string[]): Promise<number[][]>
+  embedQuery(text: string): Promise<number[]>
+  /**
+   * Release a `ready` model's context; the status turns `uninitialized`.
+   */
+  unload(): Promise<void>
 }
 
 const STATUS_EVENT = 'embed:status'
@@ -112,6 +117,10 @@ class EmbeddingRuntimeServiceImpl implements EmbeddingRuntimeService {
     return this.#observe(await this.#deps.ipc.call('embed_ensure', {}))
   }
 
+  modelDownloaded(): Promise<boolean> {
+    return this.#deps.ipc.call('embed_model_downloaded', {})
+  }
+
   async awaitTerminalStatus(initial: EmbedStatus): Promise<EmbedStatus> {
     const { logger } = this.#deps
     if (isTerminalStatus(initial)) {
@@ -151,8 +160,12 @@ class EmbeddingRuntimeServiceImpl implements EmbeddingRuntimeService {
     }
   }
 
-  embedTexts(texts: readonly string[]): Promise<number[][]> {
-    return this.#deps.ipc.call('embed_texts', { texts: [...texts] })
+  embedQuery(text: string): Promise<number[]> {
+    return this.#deps.ipc.call('embed_query', { text })
+  }
+
+  async unload(): Promise<void> {
+    await this.#deps.ipc.call('embed_unload', {})
   }
 
   readonly get = this.#status.get

@@ -6,6 +6,7 @@
   "scripts": {
     "build:ipa": "node scripts/build-ipa.ts",
     "build:web": "pnpm -w build:web:ios",
+    "test:ios": "node ../../scripts/test-ios.ts",
     "dev:web": "pnpm -w dev:web:ios",
     "upload:testflight": "node scripts/upload-testflight.ts"
   },
@@ -13,6 +14,6 @@
     "@ocavue/tsconfig": "^0.7.1",
     "@sentry/cli": "^3.8.2",
     "@types/node": "^24.0.0",
-    "tinyexec": "^1.3.1"
+    "tinyexec": "^1.4.0"
   }
 }

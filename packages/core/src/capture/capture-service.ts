@@ -18,8 +18,9 @@ import type { PlatformFacts } from '../ports/platform-facts.ts'
 import { isMobilePlatform } from '../ports/platform-facts.ts'
 import { isSilentStop, type ReconcileStop } from '../reconcile/reconcile.ts'
 import type { WebFetchService } from '../link-preview/web-fetch-service.ts'
-import type { OpenDocumentsService } from '../documents/open-documents-service.ts'
-import { errorMessage, isAppError, toAppError } from '../errors.ts'
+import type { NoteDocumentService } from '../documents/note-document-service.ts'
+import { NoteEditError } from '../documents/note-edit-error.ts'
+import { errorMessage, toAppError } from '../errors.ts'
 import type { AssetStoreService } from '../graph/asset-store-service.ts'
 import type { CaptureInboxService } from '../graph/capture-inbox-service.ts'
 import type { NoteFileService } from '../graph/note-file-service.ts'
@@ -38,17 +39,15 @@ import {
 import { createPageMetaService } from './page-meta-service.ts'
 
 /**
- * The link-capture lifecycle for one graph session. Built on
- * `BackgroundReconcilerFactory` (shared with transcription and asset
- * descriptions): the single-flight loop, focus/online retries, and teardown live
- * there; this supplies the capture-specific pass and triggers.
+ * The link-capture lifecycle for one graph session. `BackgroundReconcilerFactory`
+ * owns the single-flight loop, retries, and teardown; this supplies the
+ * capture pass and its triggers.
  *
- * Every pass runs the two capture phases in order: **drain** the spool inbox
- * (the durable raw save — works without any AI configured), then **enrich**
- * pending captures (meta scrape + BYOK description). The launch pass is the
- * headline behavior: captures spooled while the app was closed land the
- * moment a graph opens. Each pass then repairs placeholder link text that
- * sync brought back into the Daily notes of recent captures.
+ * Every pass first drains the spool inbox (the durable raw save, which needs
+ * no AI), then enriches pending captures (meta scrape and BYOK description),
+ * then repairs placeholder link text that sync brought back into the daily
+ * notes of recent captures. The launch pass lands captures spooled while the
+ * app was closed.
  */
 export interface CaptureSession {
   /**
@@ -77,7 +76,7 @@ export interface CaptureServiceDeps {
   readonly captureInbox: CaptureInboxService
   readonly noteFile: NoteFileService
   readonly assetStore: AssetStoreService
-  readonly openDocuments: OpenDocumentsService
+  readonly noteDocuments: NoteDocumentService
   readonly backlinkTarget: BacklinkTargetService
   readonly xArchive: XArchiveService
   readonly webFetch: WebFetchService
@@ -162,16 +161,12 @@ class CaptureSessionImpl implements CaptureSession {
 
   start(): void {
     const { captureInbox, logger } = this.#deps
-    // Registration (the pointer-file rewrite) completes BEFORE the first
-    // drain: on a graph switch this repoints the host at the new graph as
-    // early as possible, instead of draining here while the pointer still
-    // names the old one. (The host reads the pointer per capture in its own
-    // process, so a capture racing the rewrite can still spool to the
-    // previous graph's inbox, it drains when that graph next opens.)
-    // Best-effort: a failed registration must not block the drain. Captures
-    // already spooled must land regardless, and the extension surfaces
-    // "host not found" with install guidance on its side. Mobile has no host
-    // process at all: the share extension finds the App Group inbox itself.
+    // Registration (the pointer-file rewrite) completes before the first
+    // drain, so a graph switch repoints the host at the new graph early. A
+    // capture that races the rewrite spools to the previous graph's inbox and
+    // drains when that graph next opens. A failed registration still lets
+    // spooled captures drain; the extension shows its own install guidance.
+    // Mobile has no host process: the share extension finds the App Group inbox.
     const registered = this.#mobile
       ? Promise.resolve()
       : captureInbox.registerHost().catch((cause: unknown) => {
@@ -270,10 +265,6 @@ class CaptureSessionImpl implements CaptureSession {
     this.#deps.progress.fail(label, stopped.message)
   }
 
-  /**
-   * One pass: drain the spool inbox (no AI needed), enrich pending captures,
-   * then repair placeholder capture links.
-   */
   async #reconcile(isStale: () => boolean): Promise<void> {
     const { captureInbox, drain, enrichment, linkRepair, commitXPost, notifyXPostsWritten } =
       this.#deps
@@ -281,8 +272,8 @@ class CaptureSessionImpl implements CaptureSession {
     let relayStop: ReconcileStop | null = null
     try {
       // Move what the sandboxed extensions spooled into the App Group inbox
-      // into the graph's capture inbox, ahead of every drain. Zero, and
-      // cheap, where there is no shared container.
+      // into the graph's capture inbox, ahead of every drain. This is a cheap
+      // no-op where there is no shared container.
       await captureInbox.relaySharedInbox(generation)
     } catch (cause) {
       // Already-relayed envelopes must still drain, so a relay failure
@@ -298,7 +289,6 @@ class CaptureSessionImpl implements CaptureSession {
       isStale,
       writeXPost: (envelope, path) => commitXPost(envelope, path, generation),
     })
-    // A bookmark pass may have written X post archives, even when it stopped partway.
     if (drained.drained > 0 || drained.stopped !== null) {
       notifyXPostsWritten()
     }
@@ -306,9 +296,8 @@ class CaptureSessionImpl implements CaptureSession {
     if (isStale()) {
       return
     }
-    // The provider entry and its key are read at the start of every
-    // enrichment pass. A key added in Settings mid-session must be seen by
-    // the very next pass.
+    // Enrichment reads the provider entry and key at the start of every pass,
+    // so a key added in Settings mid-session applies to the next pass.
     const enriched = await enrichment.reconcile({ generation, isStale })
     this.#surfaceStop('Enriching link capture', enriched.stopped)
     if (isStale()) {
@@ -331,13 +320,14 @@ class CaptureServiceImpl implements CaptureService {
     this.#drain = createCaptureDrainService({
       captureInbox,
       noteFile,
+      noteDocuments: deps.noteDocuments,
       xArchive,
       backlinkTarget,
       clock: deps.clock,
-      logger: deps.logger,
     })
     this.#enrichment = createCaptureEnrichmentService({
       noteFile,
+      noteDocuments: deps.noteDocuments,
       assetStore,
       webFetch,
       pageMeta: createPageMetaService({ webFetch }),
@@ -348,7 +338,7 @@ class CaptureServiceImpl implements CaptureService {
     })
     this.#linkRepair = createCaptureLinkRepairService({
       noteFile,
-      openDocuments: deps.openDocuments,
+      noteDocuments: deps.noteDocuments,
       clock: deps.clock,
       logger: deps.logger,
     })
@@ -399,35 +389,19 @@ class CaptureServiceImpl implements CaptureService {
     }
   }
 
-  /**
-   * Route an X post through the live daily document, or a revision-checked file write.
-   */
   async #commitXPost(envelope: XPostEnvelope, path: string, generation: number): Promise<void> {
-    const { openDocuments, noteFile } = this.#deps
-    const owner = openDocuments.sessionFor(path)
-    if (owner !== null) {
-      if (!(await owner.commitSourceEdit((source) => appendXPost(source, envelope)))) {
-        throw new Error('Resolve or finish loading the daily note before saving X posts')
-      }
-      return
-    }
-    let source: string | null
     try {
-      source = await noteFile.read(path, generation)
+      await this.#deps.noteDocuments.commitSourceEdit(
+        path,
+        (source) => appendXPost(source, envelope),
+        { generation, createIfMissing: true },
+      )
     } catch (cause) {
-      if (!isAppError(cause) || cause.kind !== 'notFound') throw cause
-      source = null
-    }
-    // A document may have opened while the filesystem read was pending.
-    const opened = openDocuments.sessionFor(path)
-    if (opened !== null) {
-      if (!(await opened.commitSourceEdit((current) => appendXPost(current, envelope)))) {
-        throw new Error('The daily note is busy; X post remains queued')
+      if (cause instanceof NoteEditError && cause.kind === 'notWritable') {
+        throw new Error('Resolve or finish loading the daily note before saving X posts', { cause })
       }
-      return
+      throw cause
     }
-    const next = appendXPost(source ?? '', envelope)
-    if (next !== source) await noteFile.write(path, next, generation, source)
   }
 }
 

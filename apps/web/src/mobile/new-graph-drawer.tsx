@@ -11,13 +11,18 @@ import { Button } from '@/components/ui/button.tsx'
 import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from '@/mobile/scroll-drawer.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { Spinner } from '@/components/ui/spinner.tsx'
+import { useFrozen } from '@/lib/use-frozen.ts'
 
 interface NewGraphDrawerProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** The iCloud container's `Documents/` root the new graph goes into. */
+  /**
+   * The iCloud container's `Documents/` root the new graph goes into.
+   */
   documentsRoot: string
-  /** Existing container graph roots, for the name-collision check. */
+  /**
+   * Existing container graph roots, for the name-collision check.
+   */
   existingRoots: readonly string[]
   /**
    * Create (and switch to) the graph at this root. A confirmed switch
@@ -28,9 +33,8 @@ interface NewGraphDrawerProps {
 }
 
 /**
- * The create-a-graph sheet, opened from the Graphs screen's "New graph" row —
- * a single name field plus Create, in a bottom sheet so the switcher list
- * itself stays a plain selection list (no inline forms).
+ * The create-a-graph sheet: a single name field plus Create, in a bottom sheet
+ * so the Graphs switcher list stays a plain selection list.
  */
 export function NewGraphDrawer({
   open,
@@ -40,13 +44,15 @@ export function NewGraphDrawer({
   onCreate,
 }: NewGraphDrawerProps): ReactElement {
   const nameId = useId()
-  // The usual first graph name pre-fills only a fresh container — next to an
+  // The usual first graph name pre-fills only a fresh container: next to an
   // existing list it would likely collide and paint the sheet invalid.
   const [typedName, setTypedName] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const name = typedName ?? (existingRoots.length > 0 ? '' : DEFAULT_GRAPH_NAME)
+  // The last open name and error, so the exit animation keeps its content.
+  const name = useFrozen(!open, typedName ?? (existingRoots.length > 0 ? '' : DEFAULT_GRAPH_NAME))
+  const shownError = useFrozen(!open, error)
   const cleanName = cleanGraphName(name)
   const nameTaken = cleanName !== null && isGraphNameTaken(cleanName, existingRoots)
   const canCreate = cleanName !== null && !nameTaken && !busy
@@ -65,7 +71,7 @@ export function NewGraphDrawer({
 
   function handleOpenChange(next: boolean): void {
     if (!next && busy) {
-      return // the switch is committing — don't dismiss under it
+      return // the switch is committing, so the sheet stays open
     }
     if (!next) {
       setTypedName(null)
@@ -104,10 +110,10 @@ export function NewGraphDrawer({
           {nameTaken ? (
             <p className="text-xs text-destructive">That name already exists in iCloud Drive.</p>
           ) : null}
-          {error !== null ? <p className="text-xs text-destructive">{error}</p> : null}
+          {shownError !== null ? <p className="text-xs text-destructive">{shownError}</p> : null}
           <Button type="button" disabled={!canCreate} onClick={create}>
             {busy ? <Spinner /> : null}
-            {busy ? 'Setting up…' : 'Create'}
+            <span>{busy ? 'Setting up…' : 'Create'}</span>
           </Button>
         </DrawerBody>
       </DrawerContent>

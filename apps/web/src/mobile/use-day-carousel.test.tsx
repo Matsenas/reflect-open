@@ -16,9 +16,8 @@ import {
 import { noop, sleep } from '@ocavue/utils'
 
 /**
- * The carousel's follow-the-route decision as pure logic, plus the real
- * carousel driven through native scrolls: a finger scroll stands in for a
- * swipe, since nothing in the carousel handles touches itself.
+ * A finger scroll stands in for a swipe, since nothing in the carousel
+ * handles touches itself.
  */
 
 const base: ReconcileInput = {
@@ -114,7 +113,7 @@ describe('shouldRecenter', () => {
 })
 
 describe('useDayCarousel', () => {
-  /** The anchor day sits at {@link CAROUSEL_RADIUS}, the window's center. */
+  // The anchor day sits at `CAROUSEL_RADIUS`, the window's center.
   const DATE = '2026-06-12'
   const CENTER = CAROUSEL_RADIUS
   const WIDTH = 390
@@ -337,6 +336,20 @@ describe('useDayCarousel', () => {
 
     await vi.waitFor(() => expect(scroller.scrollLeft).toBe(CENTER * 500))
     expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('stays on the same day when the engine moves the scroller while the page is hidden', async () => {
+    const { scroller, onSelect } = await mountCarousel()
+
+    document.dispatchEvent(new Event('visibilitychange'))
+    await scrollElement({ element: scroller, left: 2 * CENTER * WIDTH })
+
+    await vi.waitFor(() => expect(scroller.scrollLeft).toBe(CENTER * WIDTH))
+    expect(onSelect).not.toHaveBeenCalled()
+
+    await scrollElement({ element: scroller, left: (CENTER + 1) * WIDTH, touch: true })
+
+    await vi.waitFor(() => expect(onSelect).toHaveBeenCalledExactlyOnceWith('2026-06-13'))
   })
 
   it('leaves the scroller to a finger that is down when the page width changes', async () => {

@@ -4,6 +4,7 @@ import { parseSearchQuery } from '@reflect/core'
 import { Button } from '@/components/ui/button.tsx'
 import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from '@/mobile/scroll-drawer.tsx'
 import { queryKeys } from '@/lib/query-client.ts'
+import { useFrozen } from '@/lib/use-frozen.ts'
 import { SearchInput } from '@/mobile/search-input.tsx'
 import { useGraphInfo } from '@/providers/graph-provider.tsx'
 import { useCoreServices } from '@/services/services-provider.tsx'
@@ -15,17 +16,20 @@ const PICKER_LIMIT = 20
 interface NotePickerDrawerProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** The drawer's title — names the link direction ("Linked to"). */
+  /**
+   * Names the link direction ("Linked to").
+   */
   title: string
-  /** The currently chosen note, if any (shows the clear action). */
+  /**
+   * The chosen note. A non-null value shows the clear action.
+   */
   current: NoteFilterRef | null
   onPick: (note: NoteFilterRef | null) => void
 }
 
 /**
- * The link-filter note picker (V1's note-picker modal as a bottom sheet): type
- * to search titles and bodies through the same ranked search as the list, tap
- * to choose. Blank input shows the recency feed, so recent notes are one tap.
+ * The link-filter note picker. It searches through the same ranked search as
+ * the list. Blank input shows the recency feed.
  */
 export function NotePickerDrawer({
   open,
@@ -37,7 +41,10 @@ export function NotePickerDrawer({
   const graph = useGraphInfo()
   const { search } = useCoreServices()
   const [query, setQuery] = useState('')
-  const deferredQuery = useDeferredValue(query)
+  // The last open search and filter, so the exit animation keeps its content.
+  const shownQuery = useFrozen(!open, query)
+  const shownCurrent = useFrozen(!open, current)
+  const deferredQuery = useDeferredValue(shownQuery)
 
   const { data: hits } = useQuery({
     queryKey: queryKeys.index.mobileNotePicker(graph?.root, deferredQuery),
@@ -50,8 +57,7 @@ export function NotePickerDrawer({
     placeholderData: keepPreviousData,
   })
 
-  // Closing always drops the picker's search text — a dismissed search must
-  // not resurface on the next open.
+  // A dismissed search must not resurface on the next open.
   const setOpen = (nextOpen: boolean): void => {
     if (!nextOpen) {
       setQuery('')
@@ -77,7 +83,7 @@ export function NotePickerDrawer({
             <SearchInput
               placeholder="Find a note…"
               aria-label="Find a note"
-              value={query}
+              value={shownQuery}
               onValueChange={setQuery}
             />
           </div>
@@ -96,7 +102,7 @@ export function NotePickerDrawer({
               </button>
             ))}
           </div>
-          {current !== null && (
+          {shownCurrent !== null && (
             <Button variant="ghost" onClick={() => pick(null)}>
               Clear filter
             </Button>

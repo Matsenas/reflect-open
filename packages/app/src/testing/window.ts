@@ -32,12 +32,13 @@ class Listeners<Args extends unknown[] = []> {
 export interface TestWindowService extends WindowService {
   openedNoteWindows(): readonly string[]
   closeSecondaryWindowsCalls(): number
+  revealMainWindowCalls(): number
   /**
    * The last title set, or `null`.
    */
   title(): string | null
   emitNavigate(url: string): void
-  emitIndexWritten(): void
+  emitIndexCommitted(): void
   /**
    * Deliver an event to {@link WindowService.subscribeWindowEvent} listeners.
    */
@@ -59,10 +60,11 @@ class TestWindowServiceImpl implements TestWindowService {
   readonly #opened: string[] = []
   readonly #emittedEvents: { label: string; event: string; payload: unknown }[] = []
   readonly #navigate = new Listeners<[url: string]>()
-  readonly #indexWritten = new Listeners()
+  readonly #indexCommitted = new Listeners()
   readonly #windowEvents = new Map<string, Listeners<[payload: unknown]>>()
   readonly #closeHandlers = new Set<CloseRequestedHandler>()
   #closeCalls = 0
+  #revealCalls = 0
   #currentTitle: string | null = null
   #focused: string | null
   #isHidden = false
@@ -89,6 +91,10 @@ class TestWindowServiceImpl implements TestWindowService {
     return (await this.#options?.openNoteWindow?.(deepLink)) ?? true
   }
 
+  revealMainWindow(): void {
+    this.#revealCalls += 1
+  }
+
   closeSecondaryWindows(): void {
     this.#closeCalls += 1
   }
@@ -104,8 +110,8 @@ class TestWindowServiceImpl implements TestWindowService {
     return this.#navigate.add(listener)
   }
 
-  subscribeIndexWritten(listener: () => void): Unlisten {
-    return this.#indexWritten.add(listener)
+  subscribeIndexCommitted(listener: () => void): Unlisten {
+    return this.#indexCommitted.add(listener)
   }
 
   subscribeWindowEvent(event: string, listener: (payload: unknown) => void): Unlisten {
@@ -148,6 +154,10 @@ class TestWindowServiceImpl implements TestWindowService {
     return this.#closeCalls
   }
 
+  revealMainWindowCalls(): number {
+    return this.#revealCalls
+  }
+
   title(): string | null {
     return this.#currentTitle
   }
@@ -156,8 +166,8 @@ class TestWindowServiceImpl implements TestWindowService {
     this.#navigate.emit(url)
   }
 
-  emitIndexWritten(): void {
-    this.#indexWritten.emit()
+  emitIndexCommitted(): void {
+    this.#indexCommitted.emit()
   }
 
   emitWindowEvent(event: string, payload: unknown): void {

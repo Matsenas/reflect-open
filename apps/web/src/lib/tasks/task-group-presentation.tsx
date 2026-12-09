@@ -2,20 +2,13 @@ import type { ReactElement } from 'react'
 import { AlarmClock, Calendar, FileText, Pin, Star } from 'lucide-react'
 import { todaysDailyTarget, type InsertTaskTarget, type TaskGroup } from '@reflect/core'
 
-/**
- * The presentation contract a task-group section shares across surfaces —
- * V1's per-bucket styling and add-target rule, one definition for the desktop
- * sections and the mobile groups so the two can't drift on bucket colours or
- * where "+ Add" writes.
- */
-
 export interface TaskGroupHeaderStyle {
   icon: ReactElement
   colorClass: string
 }
 
 /**
- * The icon + accent colour for a group's sticky header, V1's per-bucket styling.
+ * The icon and accent colour for a group's sticky header.
  */
 export function taskGroupHeaderStyle(group: TaskGroup): TaskGroupHeaderStyle {
   switch (group.kind) {
@@ -33,9 +26,9 @@ export function taskGroupHeaderStyle(group: TaskGroup): TaskGroupHeaderStyle {
 }
 
 /**
- * Where this group's add button adds a task (V1: Current → today's daily, a
- * note → that note), or `null` for the aggregate Overdue/Upcoming buckets,
- * which span many notes and so show no add button.
+ * Where this group's add button adds a task (Current: today's daily; a note:
+ * that note), or `null` for the aggregate Overdue/Upcoming buckets, which span
+ * many notes and so show no add button.
  */
 export function addTargetForGroup(group: TaskGroup, today: string): InsertTaskTarget | null {
   if (group.kind === 'current') {

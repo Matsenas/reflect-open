@@ -2,13 +2,9 @@ import { useId, type ReactElement } from 'react'
 import { Switch } from '@/components/ui/switch.tsx'
 
 interface SettingsSwitchFieldProps {
-  /** The setting name shown beside the switch. */
   legend: string
-  /** One-line explanation under the setting name. */
-  description: string
-  /** Whether the switch is enabled. */
+  description?: string | undefined
   checked: boolean
-  /** Persist the next switch state. */
   onCheckedChange: (checked: boolean) => void
 }
 
@@ -31,13 +27,15 @@ export function SettingsSwitchField({
         <div id={labelId} className="text-sm font-medium text-text">
           {legend}
         </div>
-        <p id={descriptionId} className="mt-0.5 text-xs text-text-muted">
-          {description}
-        </p>
+        {description === undefined ? null : (
+          <p id={descriptionId} className="mt-0.5 text-xs text-text-muted">
+            {description}
+          </p>
+        )}
       </div>
       <Switch
         aria-labelledby={labelId}
-        aria-describedby={descriptionId}
+        aria-describedby={description === undefined ? undefined : descriptionId}
         checked={checked}
         onCheckedChange={onCheckedChange}
         className="shrink-0"

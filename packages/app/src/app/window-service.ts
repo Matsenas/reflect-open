@@ -1,7 +1,7 @@
 import type { MaybePromise } from '@reflect/utils'
 import {
   errorMessage,
-  INDEX_WRITTEN_EVENT,
+  INDEX_COMMITTED_EVENT,
   listenNow,
   type IpcBridgeService,
   type LoggerService,
@@ -21,9 +21,6 @@ export const MAIN_WINDOW_LABEL = 'main'
  */
 export const WINDOW_NAVIGATE_EVENT = 'window:navigate'
 
-/**
- * The event passed to an {@link WindowService.onCloseRequested} handler.
- */
 export interface CloseRequestedEvent {
   /**
    * Keep the window open. Call it before the handler's first `await`.
@@ -65,9 +62,6 @@ export interface WindowHost {
 export interface WindowService {
   readonly label: string
   isMainWindow(): boolean
-  /**
-   * Set the OS window title.
-   */
   setTitle(title: string): MaybePromise<void>
   /**
    * Open or focus a note window on a `reflect://` link. Concurrent calls for
@@ -80,6 +74,11 @@ export interface WindowService {
    */
   closeSecondaryWindows(): MaybePromise<void>
   /**
+   * Show the main window, hidden at launch until its first screen is ready.
+   * Later calls do nothing. Never rejects.
+   */
+  revealMainWindow(): MaybePromise<void>
+  /**
    * Adopt the main window's open graph and index sessions in a note window.
    */
   bootstrap(): MaybePromise<WindowBootstrap>
@@ -87,10 +86,7 @@ export interface WindowService {
    * Listen for shell requests to re-navigate this window.
    */
   subscribeNavigate(listener: (url: string) => void): Unlisten
-  /**
-   * Listen for committed index writes.
-   */
-  subscribeIndexWritten(listener: () => void): Unlisten
+  subscribeIndexCommitted(listener: () => void): Unlisten
   /**
    * Listen for an event that another window sent here with {@link emitTo}.
    */
@@ -164,6 +160,18 @@ class WindowServiceImpl implements WindowService {
     }
   }
 
+  async revealMainWindow(): Promise<void> {
+    const { ipc, host, logger } = this.#deps
+    if (!host.multiWindow) {
+      return
+    }
+    try {
+      await ipc.call('reveal_main_window', {})
+    } catch (cause) {
+      logger.error('revealing the main window failed:', errorMessage(cause))
+    }
+  }
+
   bootstrap(): Promise<WindowBootstrap> {
     return this.#deps.ipc.call('window_bootstrap', {})
   }
@@ -180,8 +188,8 @@ class WindowServiceImpl implements WindowService {
     })
   }
 
-  subscribeIndexWritten(listener: () => void): Unlisten {
-    return this.#listenIpc(INDEX_WRITTEN_EVENT, () => {
+  subscribeIndexCommitted(listener: () => void): Unlisten {
+    return this.#listenIpc(INDEX_COMMITTED_EVENT, () => {
       listener()
     })
   }

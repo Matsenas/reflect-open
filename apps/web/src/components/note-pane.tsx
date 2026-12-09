@@ -1,52 +1,50 @@
-import { memo, useState, type ReactElement } from 'react'
-import { deferredCreationPolicy, isDaily } from '@reflect/core'
+import { memo, type ReactElement } from 'react'
+import { isDaily } from '@reflect/core'
 import { BacklinksPanel } from '@/components/backlinks-panel.tsx'
-import { NoteLoading } from '@/components/note-loading.tsx'
+import { Loading } from '@/components/loading-screen.tsx'
 import { NoteOpenError } from '@/components/note-open-error.tsx'
 import { ProtectedNoteView } from '@/components/protected-note-view.tsx'
 import { SessionEditorView } from '@/components/session-editor-view.tsx'
 import type { NoteEditorHandle } from '@/editor/note-editor.tsx'
-import { useNoteDocument } from '@/editor/use-note-document.ts'
+import { useNoteSession } from '@/editor/use-note-session.ts'
 import { useXPostPreload } from '@/editor/use-x-post-preload.ts'
 import { cn } from '@/lib/utils.ts'
-import { useCoreServices } from '@/services/services-provider.tsx'
 
 interface NotePaneProps {
-  /** Graph-relative path of the note to edit. */
   path: string
   /**
-   * Request lazy creation. The pane permits it only for daily notes and the
-   * explicit new-note ULID route; arbitrary missing paths fail closed.
+   * Focus the editor when it mounts (the navigated-to day/note).
    */
-  lazy?: boolean | undefined
-  /** Focus the editor when it mounts (the navigated-to day/note). */
   autoFocus?: boolean | undefined
   /**
-   * Where the caret lands when {@link autoFocus} applies: the document start
-   * (default — a seeded new note's empty H1, so typing names the note) or the
-   * end of the note's content (append-style capture, e.g. the mobile daily
-   * double-tap).
+   * Where the caret lands when {@link autoFocus} applies: the editor's
+   * initial selection (default, the end of a note's title, or the document
+   * start of a daily note) or the end of the note's content (append-style
+   * capture, e.g. the mobile daily double-tap).
    */
   autoFocusSelection?: 'start' | 'end' | undefined
-  /** Called once the autofocus actually happened (the editor mounted). */
   onAutoFocused?: (() => void) | undefined
   /**
+   * Save the editor's selection on the screen's history entry, and start from
+   * it when Back or Forward returns to that entry.
+   */
+  restoreSelection?: boolean | undefined
+  /**
    * Extra classes for the pane root in every state (loading, error,
-   * protected, editing). The note route uses this to make the pane a
-   * stretching flex column so the editor can fill the viewport.
+   * protected, editing).
    */
   className?: string | undefined
   /**
    * Extra classes for the editable area (e.g. the daily stream's per-day
    * `min-h-*`). Applied to the contenteditable root, so the reserved space
-   * is click-to-focus — and to the loading/error placeholders, so a pane
+   * is click-to-focus, and to the loading/error placeholders, so a pane
    * holds the same space in every state instead of collapsing and re-expanding
    * around the stream's scroll anchor while its note arrives.
    */
   editorClassName?: string | undefined
   /**
-   * Horizontal gutter applied *inside* the pane's pieces — the contenteditable
-   * itself plus the chrome around it (alerts, backlinks, loading/error text) —
+   * Horizontal gutter applied *inside* the pane's pieces, the contenteditable
+   * itself plus the chrome around it (alerts, backlinks, loading/error text) ,
    * rather than on the pane root. The daily stream uses this so each day's row
    * spans the pane's full width (dividers run edge to edge) while the gutter
    * stays part of the editor's click-to-focus area.
@@ -79,23 +77,22 @@ interface NotePaneProps {
 }
 
 /**
- * One open note: the editor bound to its on-disk document via the Plan 05 save
- * pipeline (debounced atomic writes, and watcher-driven external reload that
- * merges an external change into unsaved edits on the next write).
+ * One open note: the editor bound to its on-disk document (debounced atomic
+ * writes, and watcher-driven external reload that merges an external change
+ * into unsaved edits on the next write).
  * Notes the editor can't faithfully round-trip open **protected** (read-only)
- * so a converter gap can never silently rewrite a file. Plan 06 mounts one of
- * these per day in the daily stream.
+ * so a converter gap can never silently rewrite a file.
  *
- * The pane is composition only: document semantics live in
- * `useNoteDocument`/`note-session.ts`, and the editor of one session, with
+ * The pane is composition only: document semantics live in core's
+ * `NoteSessionService`, and the editor of one session, with
  * everything addressed by its path, is `SessionEditorView`.
  */
 export function NotePaneComponent({
   path,
-  lazy = false,
   autoFocus = false,
   autoFocusSelection = 'start',
   onAutoFocused,
+  restoreSelection = false,
   className,
   editorClassName,
   gutterClassName,
@@ -104,46 +101,15 @@ export function NotePaneComponent({
   registerHandle,
   onExitBoundary,
 }: NotePaneProps): ReactElement {
-  const { noteCreation } = useCoreServices()
   const dailyNote = isDaily(path)
-  const policy = deferredCreationPolicy(path)
-  const lazyCreate = lazy && policy.lazyCreatable
-  // One seed per (pane, path): a fresh seed carries a fresh `id:`, and a mere
-  // re-render must not mint a new identity (the session is keyed on the seed).
-  // Re-mint during render when the path changes — only the committed render's
-  // seed reaches the session, so the transient stale render is harmless, and
-  // this avoids writing a ref during render.
-  const needsSeed = lazyCreate && policy.seedsUntitled
-  const [seed, setSeed] = useState(() => ({ path, seed: noteCreation.untitledNoteSeed() }))
-  if (needsSeed && seed.path !== path) {
-    setSeed({ path, seed: noteCreation.untitledNoteSeed() })
-  }
-  const document = useNoteDocument(path, {
-    createIfMissing: lazyCreate,
-    // Every editable regular note maintains title-addressed links and
-    // title-mirroring backlink displays. The coordinator separately limits
-    // title-derived file moves to Reflect-managed notes.
-    trackRenames: policy.trackRenames,
-    // A missing ordinary note opens as a name-me template (old Reflect's
-    // new-note flow): the seed — `id:` frontmatter plus an empty H1 the
-    // caret lands in, ghosted "Untitled" by the title placeholder — only
-    // reaches disk if the user edits, and typing names the note. Daily
-    // notes stay unseeded — the date is their identity.
-    missingSeed: needsSeed ? seed.seed : undefined,
-  })
-  const { snapshot, session, epoch } = document
+  const [session, snapshot] = useNoteSession(path)
 
   const editorContent =
-    snapshot.status === 'ready' && !snapshot.protected ? snapshot.initialContent : null
+    snapshot.status === 'ready' && !snapshot.protected ? snapshot.loadedContent : null
   const xPostsReady = useXPostPreload(editorContent)
 
-  if (
-    session === null ||
-    snapshot.path === null ||
-    snapshot.status === 'loading' ||
-    (editorContent !== null && !xPostsReady)
-  ) {
-    return <NoteLoading className={cn(gutterClassName, editorClassName, className)} />
+  if (snapshot.status === 'loading' || (editorContent !== null && !xPostsReady)) {
+    return <Loading className={cn('px-1 py-2', gutterClassName, editorClassName, className)} />
   }
 
   if (snapshot.status === 'error') {
@@ -159,8 +125,12 @@ export function NotePaneComponent({
   if (snapshot.protected) {
     return (
       <div className={cn(gutterClassName, className)}>
-        <ProtectedNoteView content={snapshot.initialContent} />
-        {showBacklinks ? <BacklinksPanel path={path} /> : null}
+        <ProtectedNoteView content={snapshot.loadedContent} />
+        {showBacklinks ? (
+          <div className="print:hidden">
+            <BacklinksPanel path={path} />
+          </div>
+        ) : null}
       </div>
     )
   }
@@ -168,19 +138,19 @@ export function NotePaneComponent({
   return (
     <div className={cn('relative', className)} aria-label={`Editing ${path}`}>
       <SessionEditorView
-        // Keyed on the session, not the path: a rename retargets the live
-        // session under a new filename (Plan 17), and remounting the editor
+        // Keyed on the session, not the path: a rename moves the session
+        // to a new filename, and remounting the editor
         // for that would throw away the cursor mid-thought.
-        key={epoch}
+        key={session.id}
         path={snapshot.path}
         session={session}
-        initialContent={snapshot.initialContent}
         isPrivate={snapshot.isPrivate}
         saveError={snapshot.error}
         dailyNote={dailyNote}
         autoFocus={autoFocus}
         autoFocusSelection={autoFocusSelection}
         onAutoFocused={onAutoFocused}
+        restoreSelection={restoreSelection}
         gutterClassName={gutterClassName}
         editorClassName={editorClassName}
         dailyDate={dailyDate}
@@ -189,7 +159,7 @@ export function NotePaneComponent({
       />
 
       {showBacklinks ? (
-        <div className={gutterClassName}>
+        <div className={cn(gutterClassName, 'print:hidden')}>
           <BacklinksPanel path={path} />
         </div>
       ) : null}

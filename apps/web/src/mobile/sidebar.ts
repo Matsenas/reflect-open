@@ -48,9 +48,6 @@ export function openChat(
   }
 }
 
-/**
- * A tap in the iPad sidebar.
- */
 export type SidebarCommand =
   | { kind: 'chat' | 'search' | 'settings' }
   | { kind: 'openNote' | 'unpin' | 'share'; path: string }
@@ -99,13 +96,13 @@ export function useGraphMenu(): {
   const { opener } = useAppServices()
   const title = graph?.name ?? 'Graph'
   const items: ChromeMenuItem[] = [
-    { type: 'action', id: 'graph', title, checked: true, disabled: true },
-    { type: 'action', id: 'graphs', title: 'Switch graph…' },
+    { type: 'action', id: 'graph', title, destructive: false, checked: true, disabled: true },
+    { type: 'action', id: 'graphs', title: 'Switch Graph…', destructive: false },
     {
       type: 'section',
       items: [
-        { type: 'action', id: 'settings', title: 'Settings', icon: 'settings' },
-        { type: 'action', id: 'academy', title: 'Reflect Academy' },
+        { type: 'action', id: 'settings', title: 'Settings', icon: 'settings', destructive: false },
+        { type: 'action', id: 'academy', title: 'Reflect Academy', destructive: false },
       ],
     },
   ]

@@ -1,5 +1,5 @@
 //! Embedding-table writes (Plan 09): chunk rows + their vec0 vectors, applied
-//! per note as one diff. Plain functions over a [`Connection`] — the command
+//! per note as one diff. Plain functions over a [`Connection`]: the command
 //! layer ([`super`]) owns transactions and generation gating, mirroring
 //! `write.rs`.
 
@@ -24,10 +24,21 @@ pub(crate) fn vector_json(vector: &[f32]) -> String {
     out
 }
 
+/// One stored `embedding_chunks` row of a note.
+struct StoredChunk {
+    id: i64,
+    content_hash: String,
+    heading: Option<String>,
+    pos_from: i64,
+    pos_to: i64,
+    model_id: String,
+}
+
 /// Apply `chunks` as the note's complete new chunk set: rows whose hash isn't
 /// in the set are dropped (vectors included), kept rows get fresh metadata,
-/// and chunks carrying a vector are inserted. A "new" chunk without a vector
-/// is a pipeline bug — fail loudly rather than store an unsearchable row.
+/// and chunks carrying a vector are inserted. A chunk without a vector and
+/// without a stored row is a pipeline bug, so it is an error, not an
+/// unsearchable row.
 pub(super) fn apply_chunks(
     conn: &Connection,
     note_path: &str,
@@ -35,8 +46,8 @@ pub(super) fn apply_chunks(
 ) -> AppResult<()> {
     // Chunks only exist for indexed notes. The embedding pipeline runs on its
     // own queue, so a slow in-flight embed can land after index_remove
-    // deleted the note — without this guard it would reinsert vectors for a
-    // dead path (which surface as stale text if the path is later reused).
+    // deleted the note. This guard keeps it from reinserting vectors for a
+    // dead path, which would surface as stale text if the path is reused.
     let note = Query::select()
         .expr(lit(1))
         .from(Notes::Table)
@@ -51,15 +62,31 @@ pub(super) fn apply_chunks(
     }
 
     // Existing rows by content hash (a note rarely has duplicate-hash chunks;
-    // if it does, rows pair up by position order — both forms are identical).
-    let mut existing: Vec<(i64, String)> = sql::query(
+    // if it does, rows pair up by position order, since both forms are identical).
+    let mut existing: Vec<StoredChunk> = sql::query(
         conn,
         Query::select()
-            .columns([EmbeddingChunks::Id, EmbeddingChunks::ContentHash])
+            .columns([
+                EmbeddingChunks::Id,
+                EmbeddingChunks::ContentHash,
+                EmbeddingChunks::Heading,
+                EmbeddingChunks::PosFrom,
+                EmbeddingChunks::PosTo,
+                EmbeddingChunks::ModelId,
+            ])
             .from(EmbeddingChunks::Table)
             .and_where(Expr::col(EmbeddingChunks::NotePath).eq(note_path))
             .order_by(EmbeddingChunks::PosFrom, Order::Asc),
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| {
+            Ok(StoredChunk {
+                id: row.get(0)?,
+                content_hash: row.get(1)?,
+                heading: row.get(2)?,
+                pos_from: row.get(3)?,
+                pos_to: row.get(4)?,
+                model_id: row.get(5)?,
+            })
+        },
     )?;
 
     for chunk in chunks {
@@ -67,14 +94,23 @@ pub(super) fn apply_chunks(
             None => {
                 let at = existing
                     .iter()
-                    .position(|(_, hash)| *hash == chunk.content_hash)
+                    .position(|row| row.content_hash == chunk.content_hash)
                     .ok_or_else(|| {
                         AppError::parse(format!(
                             "unchanged chunk has no stored row (hash {})",
                             chunk.content_hash
                         ))
                     })?;
-                let (id, _) = existing.remove(at);
+                let row = existing.remove(at);
+                // An unchanged row stays untouched, so a pass over an embedded
+                // note writes no page.
+                if row.heading.as_deref() == chunk.heading.as_deref()
+                    && row.pos_from == chunk.pos_from
+                    && row.pos_to == chunk.pos_to
+                    && row.model_id == chunk.model_id
+                {
+                    continue;
+                }
                 sql::execute(
                     conn,
                     Query::update()
@@ -83,7 +119,7 @@ pub(super) fn apply_chunks(
                         .value(EmbeddingChunks::PosFrom, chunk.pos_from)
                         .value(EmbeddingChunks::PosTo, chunk.pos_to)
                         .value(EmbeddingChunks::ModelId, chunk.model_id.as_str())
-                        .and_where(Expr::col(EmbeddingChunks::Id).eq(id)),
+                        .and_where(Expr::col(EmbeddingChunks::Id).eq(row.id)),
                 )?;
             }
             Some(vector) => {
@@ -123,7 +159,7 @@ pub(super) fn apply_chunks(
     }
 
     // Whatever wasn't kept is stale: drop vector + row.
-    for (id, _) in existing {
+    for StoredChunk { id, .. } in existing {
         sql::execute(
             conn,
             Query::delete()

@@ -41,8 +41,12 @@ beforeEach(() => {
   window.sessionStorage.clear()
   noteSource.value = '# A\n'
   readNoteSource.mockReset().mockImplementation(() => Promise.resolve(noteSource.value))
-  commitNoteFrontmatter.mockReset().mockImplementation((_path, patch) => {
-    noteSource.value = upsertFrontmatter(noteSource.value, frontmatterPatchToYaml(patch))
+  commitNoteFrontmatter.mockReset().mockImplementation((_path, patchOrPatcher) => {
+    const patch =
+      typeof patchOrPatcher === 'function' ? patchOrPatcher(noteSource.value) : patchOrPatcher
+    if (patch !== null) {
+      noteSource.value = upsertFrontmatter(noteSource.value, frontmatterPatchToYaml(patch))
+    }
     return Promise.resolve()
   })
 })

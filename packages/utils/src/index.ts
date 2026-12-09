@@ -1,7 +1,3 @@
-/**
- * Shared TypeScript utilities for the workspace.
- */
-
 export { base64ByteLength, base64ToBytes, base64ToUtf8, bytesToBase64 } from './base64.ts'
 export { blobChunks } from './blob.ts'
 export {
@@ -31,7 +27,7 @@ export { createDeferred, type Deferred } from './deferred.ts'
 export { doNothing } from './do-nothing.ts'
 export { formatDurationInWords, formatElapsed } from './durations.ts'
 export { safeParseJson } from './json.ts'
-export { sha256Hex } from './sha256.ts'
+export { sha256Hex, sha256HexSync } from './sha256.ts'
 export type { MaybePromise, Mutable } from './types.ts'
 export { safeParseUrl } from './url.ts'
 export { withoutUndefined } from './without-undefined.ts'

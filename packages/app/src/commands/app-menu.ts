@@ -1,21 +1,15 @@
 import type { AppCommandId } from './app-commands.ts'
 import type {
   AppMenuEntry,
+  AppMenuService,
   AppSubmenuLayout,
   NativeMenuPredefinedItem,
-  NativeMenuService,
-} from './native-menu-service.ts'
+} from './app-menu-service.ts'
 
 /**
- * The native macOS application menu (the V1 Electron menu, ported). Command
- * items derive from the command registry — id, label, and accelerator come
- * from the one command definition, the same source the ⌘K palette and the ⌘/
- * cheat-sheet read — so the menu cannot drift from the bindings that fire.
- * Everything else is a predefined (native role) item.
- *
- * Activations run through `CommandService.trigger`, the same path as
- * keydown bindings, so menu clicks respect the blocks of modal screens
- * exactly like keystrokes do.
+ * The native macOS application menu, ported from the Reflect Classic Electron
+ * menu. Activations run through `CommandService.trigger`, the same path as
+ * keydown bindings, so menu clicks respect the blocks of modal screens.
  */
 
 function command(commandId: AppCommandId, text?: string): AppMenuEntry {
@@ -39,6 +33,8 @@ export const APP_MENU_LAYOUT: readonly AppSubmenuLayout[] = [
     text: 'Reflect',
     entries: [
       predefined({ About: null }, 'About Reflect'),
+      command('whatsNew.show'),
+      command('update.check'),
       separator(),
       command('settings.open', 'Settings…'),
       separator(),
@@ -56,6 +52,11 @@ export const APP_MENU_LAYOUT: readonly AppSubmenuLayout[] = [
     entries: [
       command('note.new'),
       command('note.attachFile'),
+      separator(),
+      command('note.copyPath'),
+      command('note.copyDeepLink'),
+      separator(),
+      command('note.print'),
       separator(),
       predefined('CloseWindow'),
     ],
@@ -82,6 +83,7 @@ export const APP_MENU_LAYOUT: readonly AppSubmenuLayout[] = [
       command('palette.open'),
       command('nav.today'),
       command('nav.allNotes'),
+      command('nav.tasks'),
       command('chat.open'),
       separator(),
       command('history.back'),
@@ -112,18 +114,13 @@ export const APP_MENU_LAYOUT: readonly AppSubmenuLayout[] = [
 ]
 
 /**
- * Build the application menu and install it, replacing Tauri's default.
- * Call once at startup, before React mounts — the menu holds command ids, not
- * state, so it never needs rebuilding.
+ * Call once at startup, before React mounts.
  *
- * macOS-only for now: other desktop platforms would render an in-window
- * menubar we haven't designed for, and every shortcut already works there
- * through the keydown path. Most keyboard equivalents the webview handles are
- * consumed before the menu sees them (`useCommandKeys` prevents the default),
- * so a focused webview never double-fires a command. The sidebar toggle is
- * deliberately exempted there so its key equivalent belongs to this native
- * macOS application menu.
+ * macOS-only: other desktop platforms would render an in-window menubar, and
+ * every shortcut already works there through the keydown path. `useCommandKeys`
+ * prevents the default for most keys, so a focused webview never double-fires
+ * a command. It exempts the sidebar toggle, so the menu owns that key.
  */
-export async function installNativeMenu(nativeMenu: NativeMenuService): Promise<void> {
-  await nativeMenu.install(APP_MENU_LAYOUT)
+export async function installAppMenu(appMenu: AppMenuService): Promise<void> {
+  await appMenu.install(APP_MENU_LAYOUT)
 }

@@ -1,16 +1,15 @@
 import { settingsSectionDomId, type SettingsSectionId } from './sections.ts'
 
 /**
- * Breathing room (px) left above a section's heading when jumping to it —
- * matches the settings page's `py-8` so a jumped-to heading sits exactly
- * where the page's own top padding would put it.
+ * Vertical padding (px) of the settings page. A jumped-to section heading
+ * lands this far below the top of the scroll container.
  */
-export const SECTION_JUMP_OFFSET_PX = 32
+export const SETTINGS_PAGE_PADDING_PX = 32
 
 /**
  * The nearest ancestor that actually scrolls. Used instead of
  * `Element.scrollIntoView`, which walks the whole ancestor chain and can
- * permanently nudge `overflow: hidden` boxes like the workspace frame —
+ * permanently nudge `overflow: hidden` boxes like the workspace frame ,
  * scrolling the one container that owns the settings overflow keeps the rest
  * of the layout pinned.
  */
@@ -27,8 +26,7 @@ export function findScrollContainer(node: HTMLElement): HTMLElement | null {
 /**
  * Scrolls the settings page so the given section's heading lands just below
  * the container's top edge. `anchor` is any element inside the settings
- * scroll container (the navigator passes its own node). Smooth unless
- * `reducedMotion` is true.
+ * scroll container. Smooth unless `reducedMotion` is true.
  */
 export function scrollToSettingsSection(
   anchor: HTMLElement,
@@ -43,7 +41,7 @@ export function scrollToSettingsSection(
   const offset = target.getBoundingClientRect().top - container.getBoundingClientRect().top
   const behavior: ScrollBehavior = reducedMotion ? 'auto' : 'smooth'
   container.scrollTo({
-    top: Math.max(0, container.scrollTop + offset - SECTION_JUMP_OFFSET_PX),
+    top: Math.max(0, container.scrollTop + offset - SETTINGS_PAGE_PADDING_PX),
     behavior,
   })
 }

@@ -1,154 +1,163 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useDeferredValue, useMemo, useRef, useState, type ReactElement } from 'react'
 import { CircleCheck } from 'lucide-react'
 import {
-  composeVisibleTaskGroups,
-  getTaskKey,
   todaysDailyTarget,
   WritableStore,
   type InsertTaskTarget,
   type OpenTask,
+  type TaskGroup,
 } from '@reflect/core'
 import { Button } from '@/components/ui/button.tsx'
 import { Spinner } from '@/components/ui/spinner.tsx'
-import { useRecentlyCompleted } from '@/lib/tasks/recently-completed.ts'
+import { TaskBreadcrumbs } from '@/components/tasks/task-breadcrumbs.tsx'
+import { TaskGroupHeader } from '@/components/tasks/task-group-header.tsx'
+import { TaskList, type TaskListHandle } from '@/components/tasks/task-list.tsx'
+import type { TaskListRow } from '@/lib/tasks/task-list-items.ts'
 import { useTaskFilters } from '@/lib/tasks/task-filters.ts'
-import { useTaskActions } from '@/lib/tasks/use-task-actions.ts'
+import { useVisibleTaskGroups } from '@/lib/tasks/use-visible-task-groups.ts'
+import { useFrozen } from '@/lib/use-frozen.ts'
 import { useToday } from '@/lib/use-today.ts'
 import { hapticImpactLight } from '@/mobile/haptics.ts'
 import { useMobileServices } from '@/mobile/mobile-services.ts'
 import { MobileTaskEditSheet } from '@/mobile/task-edit-sheet.tsx'
 import { TaskFiltersDrawer } from '@/mobile/task-filters-drawer.tsx'
-import { MobileTaskGroup } from '@/mobile/task-group.tsx'
+import { MOBILE_TASK_ROW_HEIGHT, MobileTaskRow } from '@/mobile/task-row.tsx'
 import { ChromeTopBar } from '@/mobile/chrome/chrome-top-bar.tsx'
 import type { Focusable } from '@/mobile/chrome/screen-chrome.ts'
 import { useArrivalFocus } from '@/mobile/use-arrival-focus.ts'
-import { useScrollRestoration } from '@/lib/use-scroll-restoration.ts'
 import { useGraphInfo } from '@/providers/graph-provider.tsx'
 import { routeForPath } from '@reflect/app'
-import { useRouterState, useRouterActions } from '@/routing/router.tsx'
+import { useRouterActions } from '@/routing/router.tsx'
 import { useCoreServices } from '@/services/services-provider.tsx'
-import { useStore } from '@/lib/use-store.ts'
 
 interface MobileTasksProps {
   /**
-   * The live search text — lifted to the shell so it survives navigation.
+   * Lifted to the shell so it survives navigation.
    */
   query: string
   onQueryChange: (query: string) => void
 }
 
 /**
- * The Tasks tab (V1 mobile's third tab over Plan 18's shipped data layer): every
- * open task across the graph in desktop's exact groups — Current / Overdue /
- * Upcoming, then per-note — via the same task rows, grouping
- * ({@link composeVisibleTaskGroups}) and optimistic writes
- * ({@link useTaskActions}) the desktop view uses; this screen adds only the
- * touch surface. Task taps, toggles, adds, filters, scheduling, and archival
- * get light haptics; tapping a row opens the quick-edit sheet (edit / schedule /
- * complete / convert / open note) instead of desktop's multi-select; the filter
- * sheet carries desktop's bucket toggles and "Show archived". Swiping a row
- * left reveals the note list's two actions, open the source note and delete the
- * task; one row's actions show at a time and scrolling closes them. Completing
- * keeps the row struck (V1's middle state) until Archive hides this session's
- * completed tasks.
+ * The Tasks tab: every open task in desktop's groups, through the same
+ * grouping ({@link useVisibleTaskGroups}) and task commands. Tapping a row
+ * opens the quick-edit sheet instead of desktop's multi-select. Completing
+ * keeps the row struck (Reflect Classic's middle state) until Archive hides
+ * this session's completed tasks.
  */
 export function MobileTasks({ query, onQueryChange }: MobileTasksProps): ReactElement {
   const { haptics } = useMobileServices()
   const { tasks: taskService } = useCoreServices()
+  const { commands } = taskService
   const graph = useGraphInfo()
-  const { arrivalSeq, arrivalFocusEditor } = useRouterState()
   const { navigate } = useRouterActions()
   const today = useToday()
   const { filters, toggle } = useTaskFilters()
   const searchInputRef = useRef<Focusable>(null)
+  const listRef = useRef<TaskListHandle>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
-  // The one row whose swipe actions are showing (its getTaskKey), across all groups.
+  // The one row whose swipe actions are showing (its `taskId`), across all groups.
   const [revealedRow] = useState(() => new WritableStore<string | null>(null))
-  // The sheet's task sticks around after close so the exit animation has
-  // content; `sheetOpen` alone drives visibility.
   const [editingTask, setEditingTask] = useState<OpenTask | null>(null)
-  const [sheetOpen, setSheetOpen] = useState(false)
-  // Whether the current sheet visit should open with the editor focused
-  // (keyboard up) — set per visit: true for "+"-added tasks, false for row taps.
+  // Set per visit: true for "+"-added tasks, false for row taps.
   const [autoFocusEditor, setAutoFocusEditor] = useState(false)
   const enabled = graph !== null
 
   // The Tasks-tab double-tap lands in the tab's capture surface: its live
   // search filter, selected so a replacement query can start immediately.
-  useArrivalFocus({
-    arrivalSeq,
-    arrivalFocusEditor,
-    target: searchInputRef,
-    selectText: true,
-  })
+  useArrivalFocus(searchInputRef, { selectText: true })
 
-  const { open, completed, openFailed, completedFailed } = useStore(taskService)
-  useEffect(
-    () => (filters.archived ? taskService.includeCompleted() : undefined),
-    [taskService, filters.archived],
-  )
-  const isError = openFailed || (filters.archived && completedFailed)
-  const ready = open !== undefined && (!filters.archived || completed !== undefined)
-
-  const recentlyCompleted = useRecentlyCompleted(graph?.root ?? null, open)
-  const actions = useTaskActions()
-
-  // Defer the needle like the All tab defers its query: fast typing coalesces
-  // while the input stays live. A cleared query applies immediately — the "+"
-  // add clears it so the new row is visible, and a stale deferred needle must
-  // not keep hiding that row while it catches up.
+  // Fast typing coalesces while the input stays live. A cleared query applies
+  // immediately: the "+" add clears it, and a stale deferred needle must not
+  // hide the new row.
   const deferredQuery = useDeferredValue(query)
   const needle = (query === '' ? '' : deferredQuery).trim().toLowerCase()
-  const groups = useMemo(
-    () => composeVisibleTaskGroups({ open, completed, recentlyCompleted, filters, needle, today }),
-    [open, completed, recentlyCompleted, filters, needle, today],
-  )
+  const { groups, ready, struck } = useVisibleTaskGroups({ needle, filters, today })
 
-  // The task list scroller renders only while there are rows to show.
-  const listRef = useRef<HTMLDivElement>(null)
-  const { onScroll } = useScrollRestoration(listRef, !isError && groups.length > 0)
-
-  // The sheet edits the task's *live* row, not the snapshot taken when it
-  // opened: a mutation or reindex can rewrite the row (raw, checked) while
-  // `editingTask` is set, and acting on the stale copy could flip a marker the
-  // wrong way or trip the write-back guard needlessly. Fall back to the
-  // snapshot when the row left the lists — the raw-match guard then refuses
-  // any write that no longer applies.
+  // The sheet edits the task's live row, not the snapshot taken when it
+  // opened: a reindex can rewrite the row while `editingTask` is set. When the
+  // row left the lists, the raw-match guard refuses a stale snapshot write.
   const liveEditingTask = useMemo(() => {
     if (editingTask === null) {
       return null
     }
-    const key = getTaskKey(editingTask)
-    return (
-      groups.flatMap((group) => group.tasks).find((row) => getTaskKey(row) === key) ?? editingTask
-    )
+    const key = editingTask.taskId
+    return groups.flatMap((group) => group.tasks).find((row) => row.taskId === key) ?? editingTask
   }, [groups, editingTask])
+  // The last row the sheet edited, so the exit animation keeps its content.
+  const shownTask = useFrozen(editingTask === null, liveEditingTask)
 
-  const editTask = (task: OpenTask, options?: { autoFocus?: boolean; haptic?: boolean }): void => {
-    if (options?.haptic !== false) {
-      hapticImpactLight(haptics)
-    }
-    setAutoFocusEditor(options?.autoFocus === true)
-    setEditingTask(task)
-    setSheetOpen(true)
-  }
-
-  // The group headers' "+" (V1): drop any search filter so the new row is
-  // visible, write it, then open its quick-edit sheet with the editor focused
-  // so typing starts immediately.
-  const onAdd = (target: InsertTaskTarget): void => {
-    hapticImpactLight(haptics)
-    onQueryChange('')
-    void actions.insert(target).then((created) => {
-      if (created !== null) {
-        editTask(created, { autoFocus: true, haptic: false })
+  const editTask = useCallback(
+    (task: OpenTask, options?: { autoFocus?: boolean; haptic?: boolean }): void => {
+      if (options?.haptic !== false) {
+        hapticImpactLight(haptics)
       }
-    })
-  }
+      setAutoFocusEditor(options?.autoFocus === true)
+      setEditingTask(task)
+    },
+    [haptics],
+  )
+
+  // Drops any search filter so the new row is visible.
+  const onAdd = useCallback(
+    (target: InsertTaskTarget): void => {
+      hapticImpactLight(haptics)
+      onQueryChange('')
+      editTask(commands.add(target), { autoFocus: true, haptic: false })
+    },
+    [haptics, onQueryChange, editTask, commands],
+  )
+
+  const openNote = useCallback((path: string) => navigate(routeForPath(path)), [navigate])
+  const toggleTask = useCallback((task: OpenTask) => void commands.toggle([task]), [commands])
+  const deleteTask = useCallback(
+    (task: OpenTask) => {
+      listRef.current?.removeTask(task.taskId, () => {
+        void commands.remove([task])
+      })
+    },
+    [commands],
+  )
+
+  const closeRevealedRow = useCallback(() => revealedRow.set(null), [revealedRow])
+
+  const renderHeader = useCallback(
+    (group: TaskGroup) => (
+      <TaskGroupHeader
+        group={group}
+        today={today}
+        onAdd={onAdd}
+        onOpenNote={(path) => {
+          hapticImpactLight(haptics)
+          openNote(path)
+        }}
+      />
+    ),
+    [today, onAdd, haptics, openNote],
+  )
+  const renderRow = useCallback(
+    (row: TaskListRow) => {
+      if (row.kind === 'breadcrumbs') {
+        return <TaskBreadcrumbs breadcrumbs={row.breadcrumbs} className="px-4 pb-1 pt-3" />
+      }
+      return (
+        <MobileTaskRow
+          task={row.task}
+          showSource={row.showSource}
+          onEdit={editTask}
+          onToggle={toggleTask}
+          revealedRow={revealedRow}
+          onOpenNote={openNote}
+          onDelete={deleteTask}
+        />
+      )
+    },
+    [editTask, toggleTask, revealedRow, openNote, deleteTask],
+  )
 
   const archiveCompleted = (): void => {
     hapticImpactLight(haptics)
-    actions.archive()
+    commands.archive()
   }
 
   return (
@@ -163,11 +172,11 @@ export function MobileTasks({ query, onQueryChange }: MobileTasksProps): ReactEl
           ref: searchInputRef,
         }}
         trailing={[
-          ...(recentlyCompleted.length > 0
+          ...(struck.length > 0
             ? [
                 {
                   id: 'archive',
-                  title: `Archive ${recentlyCompleted.length} completed`,
+                  title: `Archive ${struck.length} completed`,
                   icon: 'archive',
                 } as const,
               ]
@@ -183,15 +192,14 @@ export function MobileTasks({ query, onQueryChange }: MobileTasksProps): ReactEl
           }
         }}
       />
-      {isError ? (
-        <p role="alert" className="px-safe-offset-4 py-6 text-sm text-text-muted">
-          Couldn’t load tasks.
-        </p>
-      ) : enabled && !ready && groups.length === 0 ? (
-        // Loading only gates what would otherwise be a false empty state: with
-        // archived flipping on, the open groups keep showing while the
-        // completed history loads (desktop likewise gates only the message).
-        <div className="flex flex-1 items-center justify-center px-safe" aria-label="Loading tasks">
+      {enabled && !ready && groups.length === 0 ? (
+        // Loading gates only a false empty state: the open groups keep showing
+        // while the completed history loads.
+        <div
+          role="status"
+          className="reflect-loading flex flex-1 items-center justify-center px-safe"
+          aria-label="Loading tasks"
+        >
           <Spinner className="size-5 text-text-muted" />
         </div>
       ) : groups.length === 0 ? (
@@ -205,41 +213,32 @@ export function MobileTasks({ query, onQueryChange }: MobileTasksProps): ReactEl
           ) : null}
         </div>
       ) : (
-        <div
-          // A stacking context, so WebKit composites the sticky headers and row
-          // surfaces inside this scroller, below the iOS scroll indicator.
-          className="isolate min-h-0 flex-1 overflow-y-auto px-safe pb-chrome-safe-offset-24"
+        <TaskList
           ref={listRef}
-          onScroll={(event) => {
-            revealedRow.set(null)
-            onScroll(event)
-          }}
-        >
-          {groups.map((group) => (
-            <MobileTaskGroup
-              key={group.kind === 'note' ? `note:${group.notePath}` : group.kind}
-              group={group}
-              today={today}
-              onAdd={onAdd}
-              onEdit={editTask}
-              onToggle={actions.checkboxToggle}
-              togglePending={actions.isPending}
-              onOpen={(path) => navigate(routeForPath(path))}
-              onDelete={(task) => actions.remove([task])}
-              revealedRow={revealedRow}
-            />
-          ))}
-        </div>
+          // `isolate` makes a stacking context, so WebKit composites the sticky
+          // headers and row surfaces inside the scroller, below the iOS scroll
+          // indicator.
+          className="isolate min-h-0 flex-1 px-safe"
+          onScroll={closeRevealedRow}
+          groups={groups}
+          ready={ready}
+          rowHeight={MOBILE_TASK_ROW_HEIGHT}
+          renderHeader={renderHeader}
+          renderRow={renderRow}
+        />
       )}
-      {liveEditingTask !== null ? (
+      {shownTask !== null ? (
         <MobileTaskEditSheet
-          key={getTaskKey(liveEditingTask)}
-          task={liveEditingTask}
-          open={sheetOpen}
-          onOpenChange={setSheetOpen}
+          key={shownTask.taskId}
+          task={shownTask}
+          open={editingTask !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              setEditingTask(null)
+            }
+          }}
           today={today}
-          actions={actions}
-          onOpenNote={(path) => navigate(routeForPath(path))}
+          onOpenNote={openNote}
           autoFocusEditor={autoFocusEditor}
         />
       ) : null}

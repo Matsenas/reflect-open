@@ -1,12 +1,14 @@
 import type { AppCommandId } from '@reflect/app'
 import { usePalette } from '@/components/command-palette/palette-provider.tsx'
 import { useAudioMemo } from '@/providers/audio-memo-provider.tsx'
+import { checkForUpdates } from '@/components/update-toasts.ts'
+import { useToastController } from '@/lib/use-toasts.ts'
 import { useNoteFindActions } from '@/providers/note-find-provider.tsx'
 import { useNoteTemplates } from '@/providers/note-templates-provider.tsx'
 import { useShortcuts } from '@/providers/shortcuts-provider.tsx'
 import { useSidebar } from '@/providers/sidebar-provider.tsx'
 import { useFocusedNotePath } from '@/routing/use-focused-note-path.ts'
-import { useRouterActions, useRouterHandlers, useRouterState } from '@/routing/router.tsx'
+import { useRouterActions, useScreenScroll, useRouterState } from '@/routing/router.tsx'
 import {
   useAppServices,
   useCoreServices,
@@ -34,8 +36,9 @@ export function useWorkspaceCommands(): void {
     platform,
   } = useCoreServices()
   const app = useAppServices()
+  const toastController = useToastController()
   const { route } = useRouterState()
-  const { clearScrollState } = useRouterHandlers()
+  const { clearScroll } = useScreenScroll()
   const { navigate, selectSection, back, forward } = useRouterActions()
   const notePath = useFocusedNotePath()
   const { openPalette, open: paletteOpen } = usePalette()
@@ -65,20 +68,18 @@ export function useWorkspaceCommands(): void {
   useCommandHandler('graph.switch7', switchGraph(6))
   useCommandHandler('graph.switch8', switchGraph(7))
   useCommandHandler('graph.switch9', switchGraph(8))
-  // ⌘D is a capture gesture, not just navigation: the arrival asks the
-  // stream to focus today's editor with the caret at the end of its
-  // content, ready to append. Ordinary daily links and history moves stay
-  // on the calm default (focus at the note start, or none).
+  // ⌘D is a capture gesture: the arrival focuses today's editor with the
+  // caret at the end, ready to append. Daily links and history moves keep
+  // the default (focus at the note start, or none).
   useCommandHandler('nav.today', () => navigate({ kind: 'today' }, { focusEditor: true }))
   useCommandHandler('nav.allNotes', () => selectSection('all'))
   useCommandHandler('nav.tasks', () => selectSection('tasks'))
   useCommandHandler('nav.planner', () => selectSection('planner'))
   useCommandHandler('note.new', () => {
-    // The fresh note is where attention moves, so a later return to the
-    // daily stream re-anchors to its target instead of restoring the
-    // pre-note position. Other routes keep their offsets.
+    // A later return to the daily stream re-anchors to its target instead of
+    // restoring the pre-note position. Other routes keep their offsets.
     if (route.kind === 'today' || route.kind === 'daily') {
-      clearScrollState()
+      clearScroll()
     }
     navigate({ kind: 'note', path: noteCreation.untitledNotePath() })
   })
@@ -103,7 +104,7 @@ export function useWorkspaceCommands(): void {
   useCommandHandler('history.back', back)
   useCommandHandler('history.forward', forward)
   useCommandHandler('palette.open', () => openPalette())
-  // The picker carries the empty state (a "New template" row), so the
+  // The picker carries the empty state (a "New Template" row), so the
   // command stays discoverable before any template exists.
   useCommandHandler('template.insert', notePath === null ? undefined : openTemplatePicker)
   useCommandHandler('template.new', openTemplateCreate)
@@ -112,10 +113,14 @@ export function useWorkspaceCommands(): void {
   useCommandHandler('sidebar.toggle', toggleSidebar)
   useCommandHandler('settings.open', () => navigate({ kind: 'settings', page: 'main' }))
   useCommandHandler('whatsNew.show', () => app.whatsNew.setOverride(true))
+  useCommandHandler(
+    'update.check',
+    app.update.supported ? () => checkForUpdates(app.update, toastController) : undefined,
+  )
   useCommandHandler('shortcuts.show', () => (shortcutsOpen ? closeShortcuts() : openShortcuts()))
-  // Downloading the local model (~90MB) is the user's call, never automatic:
-  // EmbeddingsSync loads it when the flag flips on. A `failed` runtime
-  // retries only on an explicit action like this one.
+  // The local model downloads only on the user's request: EmbeddingsSync
+  // loads it when the flag turns on. A `failed` runtime retries only on an
+  // explicit action like this one.
   useCommandHandler('semantic.enable', async () => {
     settings.update({ semanticSearchEnabled: true })
     await semanticSearch.retryFailedModel()

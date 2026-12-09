@@ -42,12 +42,12 @@ describe('NavigationService', () => {
     navigation.navigate({ kind: 'note', path: 'notes/a.md' })
     navigation.back()
     const before = navigation.get().entryId
-    navigation.saveScrollState(40)
+    navigation.saveScroll(40)
 
     navigation.navigate({ kind: 'daily', date: '2026-06-07' }, { replace: true })
     expect(navigation.get().route).toEqual({ kind: 'daily', date: '2026-06-07' })
     expect(navigation.get().entryId).not.toBe(before)
-    expect(navigation.savedScroll()).toBeNull()
+    expect(navigation.loadScroll()).toBeNull()
     expect(navigation.get().canForward).toBe(true)
 
     navigation.back()
@@ -131,103 +131,117 @@ describe('NavigationService', () => {
 
     navigation.back()
     expect(revision()).toBe(settled + 1)
-    // Nothing behind either — same rule for ⌘[ at the history start.
+    // Nothing behind either: same rule for ⌘[ at the history start.
     navigation.back()
     expect(revision()).toBe(settled + 1)
   })
 
+  it('restores a saved selection on back/forward, and clears it on an arrival', () => {
+    const navigation = createNavigationService()
+    navigation.navigate({ kind: 'note', path: 'notes/a.md' })
+    navigation.saveSelection({ type: 'text', anchor: 5, head: 5 })
+    navigation.navigate({ kind: 'note', path: 'notes/b.md' })
+    expect(navigation.loadSelection()).toBeNull()
+
+    navigation.back()
+    expect(navigation.loadSelection()).toEqual({ type: 'text', anchor: 5, head: 5 })
+
+    navigation.navigate({ kind: 'note', path: 'notes/a.md' })
+    expect(navigation.loadSelection()).toBeNull()
+  })
+
   it('restores a saved scroll offset on back/forward, per entry', () => {
     const navigation = createNavigationService()
-    navigation.saveScrollState(120) // scrolling on today
+    navigation.saveScroll(120) // scrolling on today
     navigation.navigate({ kind: 'note', path: 'notes/a.md' })
-    expect(navigation.savedScroll()).toBeNull() // fresh entry: no offset yet
+    expect(navigation.loadScroll()).toBeNull() // fresh entry: no offset yet
 
-    navigation.saveScrollState(40)
+    navigation.saveScroll(40)
     navigation.back()
-    expect(navigation.savedScroll()).toBe(120) // today's offset restored
+    expect(navigation.loadScroll()).toBe(120) // today's offset restored
 
     navigation.forward()
-    expect(navigation.savedScroll()).toBe(40) // the note's own offset
+    expect(navigation.loadScroll()).toBe(40) // the note's own offset
   })
 
   it('can clear the active entry scroll offset without changing routes', () => {
     const navigation = createNavigationService()
     const entryId = navigation.get().entryId
     const arrivals = navigation.get().arrivalSeq
-    navigation.saveScrollState(120)
+    navigation.saveScroll(120)
 
-    navigation.clearScrollState()
+    navigation.clearScroll()
 
     expect(navigation.get().route).toEqual({ kind: 'today' })
     expect(navigation.get().entryId).toBe(entryId)
     expect(navigation.get().arrivalSeq).toBe(arrivals)
-    expect(navigation.savedScroll()).toBeNull()
+    expect(navigation.loadScroll()).toBeNull()
   })
 
   it('re-navigating to the current route clears its saved scroll (re-anchor intent)', () => {
     const navigation = createNavigationService()
     const seqBefore = navigation.get().arrivalSeq
-    navigation.saveScrollState(500) // user scrolled away on today
+    navigation.saveScroll(500) // user scrolled away on today
     navigation.navigate({ kind: 'today' }) // ⌘D while on today
-    expect(navigation.savedScroll()).toBeNull() // re-anchor, don't restore
+    expect(navigation.loadScroll()).toBeNull() // re-anchor, don't restore
     expect(navigation.get().arrivalSeq).toBe(seqBefore + 1) // views are notified
   })
 
   it('can restore the daily surface scroll when a tab switch returns to today', () => {
     const navigation = createNavigationService()
-    navigation.saveScrollState(500) // user scrolled the daily stream
+    navigation.saveScroll(500) // user scrolled the daily stream
     navigation.navigate({ kind: 'note', path: 'notes/a.md' })
     navigation.selectSection('daily')
 
     expect(navigation.get().route).toEqual({ kind: 'today' })
-    expect(navigation.savedScroll()).toBe(500)
+    expect(navigation.loadScroll()).toBe(500)
   })
 
   it('keeps default fresh navigations to daily routes anchor-only', () => {
     const navigation = createNavigationService()
-    navigation.saveScrollState(500)
+    navigation.saveScroll(500)
     navigation.navigate({ kind: 'note', path: 'notes/a.md' })
     navigation.navigate({ kind: 'today' })
 
-    expect(navigation.savedScroll()).toBeNull()
+    expect(navigation.loadScroll()).toBeNull()
   })
 
   it('a surface-scroll return from within the surface re-anchors instead', () => {
     const navigation = createNavigationService({
       initialRoute: { kind: 'daily', date: '2026-06-08' },
     })
-    navigation.saveScrollState(500) // scrolled the stream on a dated day
+    navigation.saveScroll(500) // scrolled the stream on a dated day
     navigation.selectSection('daily')
-    expect(navigation.savedScroll()).toBeNull() // Daily tab on-stream = ⌘D re-anchor
+    expect(navigation.loadScroll()).toBeNull() // Daily tab on-stream = ⌘D re-anchor
 
-    navigation.saveScrollState(300)
+    navigation.saveScroll(300)
     navigation.selectSection('daily')
-    expect(navigation.savedScroll()).toBeNull() // same while already on today
+    expect(navigation.loadScroll()).toBeNull() // same while already on today
   })
 
   it('an explicit re-anchor arrival drops the daily surface offset too', () => {
     const navigation = createNavigationService()
-    navigation.saveScrollState(500) // user scrolled away on today
+    navigation.saveScroll(500) // user scrolled away on today
     navigation.navigate({ kind: 'today' }) // ⌘D re-anchors the stream
     navigation.navigate({ kind: 'note', path: 'notes/a.md' })
     navigation.selectSection('daily')
 
-    expect(navigation.savedScroll()).toBeNull() // the tab can't resurrect pre-⌘D scroll
+    expect(navigation.loadScroll()).toBeNull() // the tab can't resurrect pre-⌘D scroll
   })
 
-  it('clearScrollState drops the daily surface offset too (new-note interaction)', () => {
+  it('clearScroll drops the daily surface offset too (new-note interaction)', () => {
     const navigation = createNavigationService()
-    navigation.saveScrollState(500) // scrolled the stream before ⌘N
-    navigation.clearScrollState() // note.new discards the stream offsets
+    navigation.saveScroll(500) // scrolled the stream before ⌘N
+    navigation.clearScroll() // note.new discards the stream offsets
     navigation.navigate({ kind: 'note', path: 'notes/a.md' })
 
     navigation.back()
-    expect(navigation.savedScroll()).toBeNull() // ⌘[ re-anchors to today
+    expect(navigation.loadScroll()).toBeNull() // ⌘[ re-anchors to today
 
-    navigation.saveScrollState(120) // post-clear scrolling
+    navigation.saveScroll(120) // post-clear scrolling
     navigation.forward()
     navigation.selectSection('daily')
-    expect(navigation.savedScroll()).toBe(120) // the tab restores only the new offset
+    expect(navigation.loadScroll()).toBe(120) // the tab restores only the new offset
   })
 
   it('carries the focusEditor intent on the arrival that asked for it, one-shot', () => {
@@ -237,8 +251,7 @@ describe('NavigationService', () => {
     navigation.navigate({ kind: 'note', path: 'notes/a.md' }, { focusEditor: true })
     expect(navigation.get().arrivalFocusEditor).toBe(true)
 
-    // The next arrival overwrites the intent — it can never leak onto a
-    // later, unrelated visit (the staleness class a keyed request store had).
+    // The next arrival overwrites the intent, so it never leaks onto a later visit.
     navigation.navigate({ kind: 'note', path: 'notes/b.md' })
     expect(navigation.get().arrivalFocusEditor).toBe(false)
   })
@@ -266,22 +279,23 @@ describe('NavigationService', () => {
     expect(navigation.get().entryId).toBe(noteId)
   })
 
-  it('exposes the route back() would land on (the mobile stack peeks it)', () => {
+  it('exposes the entry back() would land on', () => {
     const navigation = createNavigationService()
-    expect(navigation.get().backRoute).toBeNull()
+    expect(navigation.get().back).toBeNull()
     navigation.navigate({ kind: 'note', path: 'notes/a.md' })
-    expect(navigation.get().backRoute).toEqual({ kind: 'today' })
+    expect(navigation.get().back?.route).toEqual({ kind: 'today' })
     navigation.navigate({ kind: 'note', path: 'notes/b.md' })
-    expect(navigation.get().backRoute).toEqual({ kind: 'note', path: 'notes/a.md' })
+    expect(navigation.get().back?.route).toEqual({ kind: 'note', path: 'notes/a.md' })
     navigation.back()
-    expect(navigation.get().backRoute).toEqual({ kind: 'today' })
+    expect(navigation.get().back?.route).toEqual({ kind: 'today' })
     navigation.back()
-    expect(navigation.get().backRoute).toBeNull()
+    expect(navigation.get().back).toBeNull()
   })
 
   it('normalizes a malformed daily date to the today route on navigate', () => {
     const navigation = createNavigationService()
-    // 2026-02-31 is well-formed but impossible — dailyPath would throw on it.
+    // 2026-02-31 is well-formed but impossible; `dailyPath` throws on it.
+
     navigation.navigate({ kind: 'daily', date: '2026-02-31' })
     expect(navigation.get().route).toEqual({ kind: 'today' })
     // Normalization happens before the no-op check: re-navigating doesn't push.
@@ -304,12 +318,12 @@ describe('NavigationService', () => {
   it('drops scroll offsets for a truncated forward branch', () => {
     const navigation = createNavigationService()
     navigation.navigate({ kind: 'note', path: 'notes/a.md' })
-    navigation.saveScrollState(99)
+    navigation.saveScroll(99)
     navigation.back()
     // Navigating from a back position truncates the branch holding notes/a.md.
     navigation.navigate({ kind: 'tasks' })
     navigation.navigate({ kind: 'note', path: 'notes/a.md' })
-    expect(navigation.savedScroll()).toBeNull() // a new entry, not the old one
+    expect(navigation.loadScroll()).toBeNull() // a new entry, not the old one
   })
 
   describe('sections', () => {
@@ -345,7 +359,7 @@ describe('NavigationService', () => {
 
       expect(navigation.get().route).toEqual({ kind: 'note', path: 'notes/a.md' })
       expect(navigation.get().section).toBe('tasks')
-      expect(navigation.get().backRoute).toEqual({ kind: 'tasks' })
+      expect(navigation.get().back?.route).toEqual({ kind: 'tasks' })
     })
 
     it('goes to the default root from within the section, and re-anchors there', () => {
@@ -371,7 +385,7 @@ describe('NavigationService', () => {
       navigation.navigate({ kind: 'tasks' })
 
       navigation.selectSection('all')
-      expect(navigation.get().backRoute).toEqual({ kind: 'allNotes', tag: 'work' })
+      expect(navigation.get().back?.route).toEqual({ kind: 'allNotes', tag: 'work' })
     })
 
     it('pushes the current route again when a navigation moves it to another section', () => {
@@ -388,49 +402,49 @@ describe('NavigationService', () => {
     it('returns Daily to its last day, never to a note opened from it', () => {
       const navigation = createNavigationService()
       navigation.navigate({ kind: 'daily', date: '2026-06-08' })
-      navigation.saveScrollState({ date: '2026-06-08', offset: 40 })
+      navigation.saveScroll({ key: '2026-06-08', offset: 40 })
       navigation.navigate({ kind: 'note', path: 'notes/a.md' })
       navigation.navigate({ kind: 'tasks' })
 
       navigation.selectSection('daily')
 
       expect(navigation.get().route).toEqual({ kind: 'daily', date: '2026-06-08' })
-      expect(navigation.savedScroll()).toEqual({ date: '2026-06-08', offset: 40 })
+      expect(navigation.loadScroll()).toEqual({ key: '2026-06-08', offset: 40 })
     })
 
     it('restores the Tasks list scroll when the section is selected again', () => {
       const navigation = createNavigationService()
       navigation.navigate({ kind: 'tasks' })
-      navigation.saveScrollState(300)
+      navigation.saveScroll(300)
       navigation.navigate({ kind: 'today' })
 
       navigation.selectSection('tasks')
 
       expect(navigation.get().route).toEqual({ kind: 'tasks' })
-      expect(navigation.savedScroll()).toBe(300)
+      expect(navigation.loadScroll()).toBe(300)
 
       // A tap within the section re-anchors, and a later return does too.
       navigation.selectSection('tasks')
-      expect(navigation.savedScroll()).toBeNull()
+      expect(navigation.loadScroll()).toBeNull()
       navigation.navigate({ kind: 'today' })
       navigation.selectSection('tasks')
-      expect(navigation.savedScroll()).toBeNull()
+      expect(navigation.loadScroll()).toBeNull()
     })
 
     it('restores the All list scroll under the screen the section returns to', () => {
       const navigation = createNavigationService()
       navigation.navigate({ kind: 'allNotes', tag: 'work' })
-      navigation.saveScrollState(300)
+      navigation.saveScroll(300)
       navigation.navigate({ kind: 'note', path: 'notes/a.md' })
       navigation.navigate({ kind: 'tasks' })
 
       navigation.selectSection('all')
       expect(navigation.get().route).toEqual({ kind: 'note', path: 'notes/a.md' })
-      expect(navigation.savedScroll()).toBeNull()
+      expect(navigation.loadScroll()).toBeNull()
 
       navigation.back()
       expect(navigation.get().route).toEqual({ kind: 'allNotes', tag: 'work' })
-      expect(navigation.savedScroll()).toBe(300)
+      expect(navigation.loadScroll()).toBe(300)
     })
 
     it('lands on the default root of a section it has not shown', () => {
@@ -469,7 +483,8 @@ describe('NavigationService', () => {
 
       navigation.noteMoved('notes/01abc.md', 'notes/meeting-notes.md')
 
-      // The current entry followed the file — a rewrite, not an arrival, on
+      // The current entry followed the file: a rewrite, not an arrival, on
+
       // the same entry (views keep their scroll; nothing re-anchors).
       expect(navigation.get().route).toEqual({ kind: 'note', path: 'notes/meeting-notes.md' })
       expect(navigation.get().arrivalSeq).toBe(arrivalsBefore)
@@ -525,8 +540,8 @@ describe('NavigationService', () => {
 
       navigation.back() // history boundaries
       navigation.forward()
-      navigation.saveScrollState(120) // scroll bookkeeping never notifies
-      navigation.clearScrollState()
+      navigation.saveScroll(120) // scroll bookkeeping never notifies
+      navigation.clearScroll()
       navigation.noteMoved('notes/absent.md', 'notes/elsewhere.md')
 
       expect(notified).toBe(0)
@@ -540,21 +555,21 @@ describe('NavigationService', () => {
     navigation.navigate({ kind: 'note', path: 'notes/a.md' })
 
     // A view still showing today (its transition is pending) reports a scroll.
-    navigation.saveScrollState(120, today)
-    expect(navigation.savedScroll()).toBeNull()
-    expect(navigation.savedScroll(today)).toBe(120)
+    navigation.saveScroll(120, today)
+    expect(navigation.loadScroll()).toBeNull()
+    expect(navigation.loadScroll(today)).toBe(120)
 
-    navigation.clearScrollState(today)
+    navigation.clearScroll(today)
     navigation.back()
-    expect(navigation.savedScroll()).toBeNull()
+    expect(navigation.loadScroll()).toBeNull()
   })
 
   describe('reset', () => {
     it('starts a fresh history on the given route', () => {
       const navigation = createNavigationService()
-      navigation.saveScrollState(500)
+      navigation.saveScroll(500)
       navigation.navigate({ kind: 'note', path: 'notes/a.md' }, { focusEditor: true })
-      navigation.saveScrollState(40)
+      navigation.saveScroll(40)
 
       navigation.reset({ kind: 'tasks' })
 
@@ -563,15 +578,16 @@ describe('NavigationService', () => {
         entryId: 0,
         arrivalSeq: 0,
         arrivalFocusEditor: false,
+        arrivalReanchor: false,
         canBack: false,
         canForward: false,
-        backRoute: null,
+        back: null,
         section: 'tasks',
       })
-      expect(navigation.savedScroll()).toBeNull()
+      expect(navigation.loadScroll()).toBeNull()
       // The old history's daily surface offset is gone too.
       navigation.selectSection('daily')
-      expect(navigation.savedScroll()).toBeNull()
+      expect(navigation.loadScroll()).toBeNull()
     })
 
     it('starts in the given section', () => {
@@ -600,6 +616,45 @@ describe('NavigationService', () => {
 
       expect(navigation.navigationRevision()).toBe(revision + 1)
       expect(notified).toBe(0)
+    })
+  })
+
+  describe('per-entry arrivals', () => {
+    it('keeps the arrival of the entry below while another entry arrives', () => {
+      const navigation = createNavigationService()
+      navigation.navigate({ kind: 'today' }, { focusEditor: true })
+      const today = navigation.get()
+      navigation.navigate({ kind: 'note', path: 'notes/a.md' })
+      expect(navigation.get().arrivalSeq).toBe(today.arrivalSeq + 1)
+      expect(navigation.get().back).toMatchObject({
+        entryId: today.entryId,
+        arrivalSeq: today.arrivalSeq,
+        arrivalFocusEditor: true,
+        canBack: false,
+      })
+    })
+
+    it('a history move lands on the arrival of that entry and asks nothing', () => {
+      const navigation = createNavigationService()
+      navigation.navigate({ kind: 'today' }, { focusEditor: true })
+      const today = navigation.get()
+      navigation.navigate({ kind: 'note', path: 'notes/a.md' })
+      navigation.back()
+      expect(navigation.get()).toMatchObject({
+        entryId: today.entryId,
+        arrivalSeq: today.arrivalSeq,
+        arrivalFocusEditor: false,
+        arrivalReanchor: false,
+      })
+    })
+
+    it('a section return does not ask to re-anchor, a navigate does', () => {
+      const navigation = createNavigationService()
+      navigation.navigate({ kind: 'note', path: 'notes/a.md' })
+      navigation.selectSection('daily')
+      expect(navigation.get().arrivalReanchor).toBe(false)
+      navigation.navigate({ kind: 'today' })
+      expect(navigation.get().arrivalReanchor).toBe(true)
     })
   })
 })

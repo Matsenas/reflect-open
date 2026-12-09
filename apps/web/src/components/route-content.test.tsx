@@ -1,4 +1,4 @@
-import { page } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { ReactElement } from 'react'
 import { act } from '@/test-utils/act.ts'
@@ -12,7 +12,6 @@ import {
 import { PaletteProvider, usePalette } from '@/components/command-palette/palette-provider.tsx'
 import { NoteTemplatesProvider } from '@/providers/note-templates-provider.tsx'
 import { ShortcutsProvider } from '@/providers/shortcuts-provider.tsx'
-import { UpdateProvider } from '@/providers/update-provider.tsx'
 import { V1ImportProvider } from '@/providers/v1-import-provider.tsx'
 import type { Route } from '@reflect/app'
 import { renderInApp } from '@/test-utils/render-in-app.tsx'
@@ -20,14 +19,11 @@ import '@/test-utils/locator.ts'
 import { RouteContent } from './route-content.tsx'
 
 /**
- * The route → view seam (Plan 06): non-daily notes must be just as editable as
+ * The route → view seam: non-daily notes must be just as editable as
  * daily ones. These tests drive the real router → RouteContent → NotePane →
  * save-pipeline stack, real editor included, over the test services.
  */
 
-/**
- * The note files a test seeds before it renders.
- */
 let files: Record<string, string>
 /**
  * The graph of the last render: the seeded files plus every write.
@@ -69,13 +65,11 @@ async function renderRoute(route: Route) {
       route,
       // The providers the settings screen reads.
       wrapper: (children) => (
-        <UpdateProvider autoCheck={false}>
-          <ShortcutsProvider>
-            <NoteTemplatesProvider>
-              <V1ImportProvider>{children}</V1ImportProvider>
-            </NoteTemplatesProvider>
-          </ShortcutsProvider>
-        </UpdateProvider>
+        <ShortcutsProvider>
+          <NoteTemplatesProvider>
+            <V1ImportProvider>{children}</V1ImportProvider>
+          </NoteTemplatesProvider>
+        </ShortcutsProvider>
       ),
     },
   )
@@ -107,6 +101,25 @@ describe('RouteContent', () => {
     await view.unmount()
   })
 
+  it('restores the caret of a note when Back returns to it', async () => {
+    files['notes/first.md'] = '# First\n\nBody\n'
+    files['notes/second.md'] = '# Second\n'
+    const view = await renderRoute({ kind: 'note', path: 'notes/first.md' })
+    await expect.element(editor()).toHaveFocus()
+    await userEvent.keyboard('{ArrowDown}{End}')
+
+    await act(() => view.appServices.navigation.navigate({ kind: 'note', path: 'notes/second.md' }))
+    await expect.element(editor().locate('h1')).toHaveTextContent('Second')
+    await act(() => view.appServices.navigation.back())
+    await expect.element(editor().locate('h1')).toHaveTextContent('First')
+    await expect.element(editor()).toHaveFocus()
+
+    await userEvent.keyboard(' text')
+    await act(() => view.core.noteSessions.flushAll())
+    expect(noteFile.files().get('notes/first.md')).toBe('# First\n\nBody text\n')
+    await view.unmount()
+  })
+
   it('opens a missing note seeded with an empty focused title, writing nothing', async () => {
     const view = await renderRoute({ kind: 'note', path: NEW_NOTE_PATH })
 
@@ -116,8 +129,8 @@ describe('RouteContent', () => {
     await expect.element(editor().locate('h1')).toHaveTextContent('')
     await expect.element(editor()).toHaveFocus()
 
-    // Opening never litters the graph — even a forced flush writes nothing.
-    await act(() => view.core.openDocuments.flushAll())
+    // Opening never litters the graph, even a forced flush writes nothing.
+    await act(() => view.core.noteSessions.flushAll())
     expect(noteFile.writes()).toEqual([])
     expect(noteFile.files().get(NEW_NOTE_PATH)).toBeUndefined()
     await view.unmount()

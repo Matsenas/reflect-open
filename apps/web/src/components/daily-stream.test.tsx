@@ -9,14 +9,14 @@ import {
   type RefObject,
 } from 'react'
 import { act } from '@/test-utils/act.ts'
-import type { DayScrollPosition } from '@reflect/app'
+import type { ItemScrollPosition } from '@reflect/app'
 import {
   createTestDatabaseService,
   createTestCoreServices,
   createTestClockService,
 } from '@reflect/core/testing'
 import { FocusedDailyProvider, useFocusedDailyDate } from '@/providers/focused-daily-provider.tsx'
-import { useRouterState, useRouterHandlers, useRouterActions } from '@/routing/router.tsx'
+import { useRouterState, useScreenScroll, useRouterActions } from '@/routing/router.tsx'
 import { getIsoToday } from '@reflect/utils'
 import { createSystemClock, type ClockService, formatDayLabel } from '@reflect/core'
 import { createDayWindow, dateAtIndex, indexOfDate } from '@reflect/app'
@@ -74,19 +74,19 @@ function fixedClock(): ReturnType<typeof createTestClockService> {
 /**
  * Records `position` on the current history entry, as the stream's scroll would.
  */
-function SaveScrollProbe({ position }: { position: DayScrollPosition }): ReactElement | null {
-  const { saveScrollState } = useRouterHandlers()
+function SaveScrollProbe({ position }: { position: ItemScrollPosition }): ReactElement | null {
+  const { saveScroll } = useScreenScroll()
   useEffect(() => {
-    saveScrollState(position)
-  }, [saveScrollState, position])
+    saveScroll(position)
+  }, [saveScroll, position])
   return null
 }
 
 /**
  * Resolves once the stream's layout has held still for longer than virtua's
- * 150ms window, during which it re-applies an arrival's scroll target as rows
+ * re-apply window, during which it re-applies an arrival's scroll target as rows
  * measure (and so would undo a scroll made inside it). Rejects if it never
- * holds still within 5s.
+ * holds still before the timeout.
  */
 async function waitForLayoutToSettle(element: Element): Promise<void> {
   const quietMs = 250
@@ -212,7 +212,7 @@ describe('DailyStream', () => {
   })
 
   it('grows its window to restore a saved day before it', async () => {
-    const saved = { date: '2004-03-01', offset: 0 }
+    const saved = { key: '2004-03-01', offset: 0 }
     const view = await renderStream(<SaveScrollProbe position={saved} />, fixedClock())
     await view.rerender(
       <Stream>
@@ -300,7 +300,7 @@ describe('DailyStream', () => {
   })
 
   it('mounts straight at a restored entry’s saved day, not the anchor', async () => {
-    const saved = { date: '2026-06-01', offset: 80 }
+    const saved = { key: '2026-06-01', offset: 80 }
     const view = await renderStream(<SaveScrollProbe position={saved} />, fixedClock())
     await view.rerender(
       <Stream>
@@ -358,12 +358,9 @@ describe('DailyStream', () => {
     const view = await renderStream(<DailyStream target={{ kind: 'today' }} />)
 
     await vi.waitFor(() => {
-      expect(document.querySelectorAll('.reflect-note-loading').length).toBeGreaterThan(0)
+      expect(document.querySelectorAll('.reflect-loading').length).toBeGreaterThan(0)
     })
-    const placeholders = document.querySelectorAll('.reflect-note-loading')
-    expect(placeholders.length).toBeGreaterThan(0)
-    for (const placeholder of placeholders) {
-      expect(placeholder.className).toContain('reflect-note-loading')
+    for (const placeholder of document.querySelectorAll('.reflect-loading')) {
       expect(placeholder.className).toMatch(/min-h-/)
     }
     await view.unmount()

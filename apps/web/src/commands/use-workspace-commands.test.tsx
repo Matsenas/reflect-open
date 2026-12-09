@@ -36,7 +36,7 @@ import { ShortcutsProvider, useShortcuts } from '@/providers/shortcuts-provider.
 import { SidebarProvider, useSidebar } from '@/providers/sidebar-provider.tsx'
 import { MOD_KEY, NON_MOD_KEY } from '@/test-utils/mod-key.ts'
 import { renderHookInApp } from '@/test-utils/render-in-app.tsx'
-import { useRouterActions, useRouterHandlers, useRouterState } from '@/routing/router.tsx'
+import { useRouterActions, useScreenScroll, useRouterState } from '@/routing/router.tsx'
 import { useWorkspaceCommands } from './use-workspace-commands.ts'
 import { noop, returnFalse } from '@ocavue/utils'
 
@@ -55,6 +55,7 @@ function findHandle(findNext: () => void, findPrevious: () => void): NoteEditorH
     insertMarkdown: noop,
     focus: noop,
     setSelection: noop,
+    getSelection: noop,
     getSelectedText: () => '',
     openSelectionMenu: noop,
     startPendingReplacement: returnFalse,
@@ -76,7 +77,7 @@ let core: TestCoreServices
 let appLayer: TestAppServices
 let openRecent: MockInstance<GraphSessionService['openRecent']>
 let openRouteInNewWindow: MockInstance<LinkNavigationService['openRouteInNewWindow']>
-let isNativeMenuInstalled: MockInstance<TestAppServices['nativeMenu']['isInstalled']>
+let isAppMenuInstalled: MockInstance<TestAppServices['appMenu']['isInstalled']>
 
 beforeEach(() => {
   platform = {
@@ -107,7 +108,7 @@ async function shortcutsHook() {
   openRouteInNewWindow = vi
     .spyOn(appLayer.linkNavigation, 'openRouteInNewWindow')
     .mockResolvedValue(true)
-  isNativeMenuInstalled = vi.spyOn(appLayer.nativeMenu, 'isInstalled').mockReturnValue(false)
+  isAppMenuInstalled = vi.spyOn(appLayer.appMenu, 'isInstalled').mockReturnValue(false)
   const createChatSession = services.chatSessions.create.bind(services.chatSessions)
   vi.spyOn(services.chatSessions, 'create').mockImplementation((options) => {
     const session = createChatSession(options)
@@ -120,7 +121,7 @@ async function shortcutsHook() {
       return {
         setFocusedDailyDate: useSetFocusedDailyDate(),
         routerState: useRouterState(),
-        routerHandlers: useRouterHandlers(),
+        screenScroll: useScreenScroll(),
         routerActions: useRouterActions(),
         palette: usePalette(),
         noteFind: useNoteFind(),
@@ -257,15 +258,15 @@ describe('workspace commands', () => {
 
   it('⌘N from today makes back re-anchor Daily instead of restoring stale scroll', async () => {
     const { result } = await shortcutsHook()
-    await act(() => result.current.routerHandlers.saveScrollState(735))
-    expect(result.current.routerHandlers.savedScroll()).toBe(735)
+    await act(() => result.current.screenScroll.saveScroll(735))
+    expect(result.current.screenScroll.loadScroll()).toBe(735)
 
     await act(() => press('n'))
     expect(result.current.routerState.route.kind).toBe('note')
 
     await act(() => press('['))
     expect(result.current.routerState.route).toEqual({ kind: 'today' })
-    expect(result.current.routerHandlers.savedScroll()).toBeNull()
+    expect(result.current.screenScroll.loadScroll()).toBeNull()
   })
 
   it('⌘⇧O opens the current note in a new window', async () => {
@@ -583,7 +584,7 @@ describe('workspace commands on macOS', () => {
 
   it(String.raw`leaves ⌘\ to the native macOS menu accelerator`, async () => {
     const { result } = await shortcutsHook()
-    isNativeMenuInstalled.mockReturnValue(true)
+    isAppMenuInstalled.mockReturnValue(true)
     const event = new KeyboardEvent('keydown', {
       key: '\\',
       metaKey: true,
@@ -596,7 +597,7 @@ describe('workspace commands on macOS', () => {
     expect(event.defaultPrevented).toBe(false)
     expect(result.current.sidebar.collapsed).toBe(false)
 
-    await act(() => appLayer.nativeMenu.dispatchCommand('sidebar.toggle'))
+    await act(() => appLayer.appMenu.dispatchCommand('sidebar.toggle'))
     expect(result.current.sidebar.collapsed).toBe(true)
   })
 })

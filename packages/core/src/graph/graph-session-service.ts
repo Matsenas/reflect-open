@@ -4,7 +4,7 @@ import type { IdService } from '../ports/id-service.ts'
 import type { LoggerService } from '../ports/logger-service.ts'
 import type { NoteMoveService } from '../documents/note-move-service.ts'
 import type { NoteRowService } from '../documents/note-row-service.ts'
-import type { OpenDocumentsService } from '../documents/open-documents-service.ts'
+import type { NoteSessionService } from '../documents/note-session-types.ts'
 import { errorMessage } from '../errors.ts'
 import type { FileChangeService } from '../indexing/file-change-service.ts'
 import type { IndexLifecycleService } from '../indexing/index-lifecycle-service.ts'
@@ -19,16 +19,12 @@ import { ensureWelcomeNote } from './onboarding.ts'
 import type { GraphInfo, RecentGraph } from './schemas.ts'
 
 /**
-
- * Lifecycle of the active graph (Plan 02 loading gate).
-
+ * Lifecycle of the active graph.
  */
 export type GraphStatus = 'loading' | 'choosing' | 'opening' | 'ready'
 
 /**
-
  * Why the active graph's in-memory leftovers can go.
-
  */
 export type GraphReleaseReason = 'switch' | 'close'
 
@@ -143,7 +139,7 @@ export interface GraphSessionServiceDeps<Services = unknown> {
   readonly role: GraphRole
   readonly mobileStorage: MobileStorageService
   readonly noteRows: NoteRowService
-  readonly openDocuments: OpenDocumentsService
+  readonly noteSessions: NoteSessionService
   readonly noteMove: NoteMoveService
   readonly icloudNative: ICloudNativeService
   readonly logger: LoggerService
@@ -235,9 +231,7 @@ class GraphSessionServiceImpl<Services = unknown> implements GraphSessionService
   }
 
   /**
-
    * Invalidate every open in flight and the published session.
-
    */
   #supersede(): number {
     this.#openSeq += 1
@@ -246,11 +240,6 @@ class GraphSessionServiceImpl<Services = unknown> implements GraphSessionService
     return this.#openSeq
   }
 
-  /**
-
-   * The session object of an open graph.
-
-   */
   #sessionFor(graph: GraphInfo, indexGeneration: number | null): GraphSession {
     const controller = new AbortController()
     this.#sessionAbort?.abort()
@@ -268,9 +257,7 @@ class GraphSessionServiceImpl<Services = unknown> implements GraphSessionService
   }
 
   /**
-
    * Publish `graph` as ready, then the graph-scoped services of its session.
-
    */
   #commitReady(graph: GraphInfo, indexGeneration: number | null): GraphSession {
     const session = this.#sessionFor(graph, indexGeneration)
@@ -291,12 +278,11 @@ class GraphSessionServiceImpl<Services = unknown> implements GraphSessionService
   }
 
   /**
-
-   * The prior graph's in-memory leftovers can go.
-
+   * Release the prior graph's in-memory leftovers.
    */
   #release(reason: GraphReleaseReason): void {
     this.#deps.noteRows.reset()
+    this.#deps.noteSessions.releaseAll()
     for (const listener of this.#releasedListeners) {
       listener(reason)
     }
@@ -321,10 +307,9 @@ class GraphSessionServiceImpl<Services = unknown> implements GraphSessionService
       this.#setState({ recents: list })
       return list
     } catch (err) {
-      // Surface a real failure (e.g. a corrupt recent-graphs.json, which Rust
-      // reports as an error rather than an empty list) only when this is the
-      // primary load. As a post-open refresh it must not clobber an open error
-      // or set one on a screen (the workspace) that never shows it.
+      // Surface a failure (e.g. a corrupt recent-graphs.json) only on the
+      // primary load. A post-open refresh keeps any open error, and the
+      // workspace never shows one.
       if (options?.surfaceErrors) {
         this.#setState({ error: errorMessage(err) })
       }
@@ -338,12 +323,11 @@ class GraphSessionServiceImpl<Services = unknown> implements GraphSessionService
     }
     const seq = this.#supersede()
     this.#setState({ status: 'opening', error: null, services: null })
-    // Resolves true only when this open actually reached 'ready': callers
-    // (mobile onboarding) gate side effects like persisting the onboarded
-    // flag on a confirmed open, never on a clone that failed to open.
     const run = async (): Promise<boolean> => {
       let opened = false
       try {
+        // The open re-roots the backend, which then refuses the prior graph's writes.
+        await this.#deps.noteSessions.flushAll()
         const info = await this.#deps.ipc.call('graph_open', { path: root })
         if (seq !== this.#openSeq) {
           return false // superseded by a newer open
@@ -352,9 +336,8 @@ class GraphSessionServiceImpl<Services = unknown> implements GraphSessionService
         // Rust index connection is swapped, so a stale pass can't write into
         // this graph's index.
         await this.#deps.indexLifecycle.stop()
-        // Listeners reclaim what they hold for the prior graph. It is already
-        // invisible here (scoped by generation / graph root), so this is
-        // memory hygiene, not correctness.
+        // The prior graph's leftovers are already invisible (scoped by
+        // generation and root), so this release only frees memory.
         this.#release('switch')
         // Open the index *before* 'ready' so reads can't hit the previous
         // graph's index. Best-effort: an index failure doesn't block editing.
@@ -362,18 +345,12 @@ class GraphSessionServiceImpl<Services = unknown> implements GraphSessionService
         if (seq !== this.#openSeq) {
           return false
         }
-        // Transition to 'ready' immediately: the user can start editing.
         const session = this.#commitReady(info, generation)
         opened = true
-        // Onboarding, considered exactly once per graph (the `welcomeSeeded`
-        // meta marker): an empty graph gets the pinned "How to use Reflect"
-        // note. Needs the index for the marker, so a graph whose index failed
-        // to open simply tries again next time. On all launches after the
-        // first, ensureWelcomeNote returns immediately (marker already set),
-        // so it no longer blocks time-to-first-workspace-paint. The note must
-        // land before the reconcile indexes files: index.sync starts in the
-        // .finally so it always runs after the seed attempt.
-        // Best-effort: a failed seed must never block opening.
+        // Onboarding runs once per graph (the `welcomeSeeded` index marker), so
+        // a graph whose index failed to open tries again next time. The note
+        // must land before the reconcile, so `sync` starts in `.finally`.
+        // Best effort: a failed seed never blocks opening.
         if (generation !== null) {
           ensureWelcomeNote(
             {
@@ -409,11 +386,9 @@ class GraphSessionServiceImpl<Services = unknown> implements GraphSessionService
       }
       return opened
     }
-    // `graph_open` mutates Rust's GraphState (`set_root`), so overlapping opens
-    // could otherwise have a slow older call land *after* a newer one and leave
-    // the backend on a different graph than the UI. Serialize them: running
-    // one-at-a-time in request order makes the last-requested open the last to
-    // touch GraphState, matching the `openSeq`-pinned UI.
+    // `graph_open` mutates Rust's GraphState (`set_root`). Serialize opens in
+    // request order, so the last-requested open is the last to touch
+    // GraphState, which matches the `openSeq`-pinned UI.
     const next = this.#openChain.then(run, run)
     this.#openChain = next
     return next
@@ -531,15 +506,15 @@ class GraphSessionServiceImpl<Services = unknown> implements GraphSessionService
         this.refreshIndex()
       }),
       // A completed reconcile read changed files into the index without
-      // per-file events; open sessions re-read so the visible note converges
-      // with the index (unchanged files are no-op reads).
+      // per-file events; observed sessions re-read so the visible note
+      // converges with the index (unchanged files are no-op reads).
       this.#deps.indexLifecycle.onReconciled((event) => {
         if (event.source === 'sync') {
-          this.#deps.openDocuments.reloadAll()
+          this.#deps.noteSessions.invalidateAll()
         }
       }),
       // External renames healed by id follow through to sessions and routes,
-      // exactly as for an in-app rename (Plan 17).
+      // exactly as for an in-app rename.
       this.#deps.indexLifecycle.onMoved((from, to) => {
         this.#deps.noteMove.followHealedMove(from, to)
       }),

@@ -1,19 +1,19 @@
 import { useEffect, useState, type RefObject } from 'react'
-import { findScrollContainer, SECTION_JUMP_OFFSET_PX } from './section-scrolling.ts'
+import { findScrollContainer, SETTINGS_PAGE_PADDING_PX } from './section-scrolling.ts'
 import { SETTINGS_SECTIONS, settingsSectionDomId, type SettingsSectionId } from './sections.ts'
 
 /**
  * The reading line: a section is active while it is the last one whose top
  * has crossed this many pixels below the container's top edge. Sits just
- * under the jump offset so clicking a navigator entry always lands with that
- * entry active.
+ * under where a jumped-to heading lands, so clicking a navigator entry always
+ * lands with that entry active.
  */
-const ACTIVATION_LINE_PX = SECTION_JUMP_OFFSET_PX + 16
+const ACTIVATION_LINE_PX = SETTINGS_PAGE_PADDING_PX + 16
 
 /**
  * Tracks which settings section the user is reading. Listens to the settings
- * scroll container — found by walking up from `anchorRef`, which must be
- * rendered inside it — and recomputes on scroll and resize. The active
+ * scroll container, found by walking up from `anchorRef`, which must be
+ * rendered inside it, and recomputes on scroll and resize. The active
  * section is the last one whose top has crossed the reading line; once the
  * container is scrolled to the very bottom the final section wins instead,
  * since a short last card may never reach the line on its own.
@@ -34,7 +34,7 @@ export function useActiveSettingsSection(
     }
 
     // No rAF coalescing: browsers already deliver at most one scroll event
-    // per frame, and the work is eight getBoundingClientRect calls.
+    // per frame, and the work is a few getBoundingClientRect calls.
     const compute = (): void => {
       const containerTop = container.getBoundingClientRect().top
       let current: SettingsSectionId = SETTINGS_SECTIONS[0].id
@@ -52,8 +52,8 @@ export function useActiveSettingsSection(
     compute()
     // ScrollRestored restores a saved scrollTop in its own effect, which runs
     // after this one (React flushes child effects first) and whose scroll
-    // event only lands a frame later. Recompute in a microtask — after the
-    // whole effect pass, before paint — so a revisited entry starts right.
+    // event only lands a frame later. Recompute in a microtask, after the
+    // whole effect pass, before paint, so a revisited entry starts right.
     queueMicrotask(compute)
     container.addEventListener('scroll', compute, { passive: true })
     const resizeObserver = new ResizeObserver(compute)

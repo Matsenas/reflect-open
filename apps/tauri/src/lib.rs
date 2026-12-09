@@ -5,11 +5,8 @@
 //! composition* — a command here never encodes product rules beyond the
 //! primitive it exposes. The commands shared with the Swift iOS shell live in
 //! `reflect-core`; [`core_commands`] answers their invokes through
-//! `Core::dispatch`. The modules here wire the desktop-only capabilities:
-//! [`windows`] (note windows), [`menu`] (the macOS app menu, incl. Paste and
-//! Match Style), [`skill`] (per-graph agent-skill install under
-//! `~/.agents/skills/`), [`calendar`] (read-only Apple Calendar access),
-//! [`fs`] (the asset protocol), [`error`] (the shared error contract).
+//! `Core::dispatch`. The other modules here wire the desktop-only
+//! capabilities.
 
 mod calendar;
 mod capture;
@@ -190,8 +187,8 @@ pub fn run() {
     // — a headless Linux box without xdg-mime must not fail the launch.
     //
     // The main window is `create: false` in the config and built here, so it
-    // can carry a new-window handler. It starts hidden (`visible: false`); the
-    // page-load hook below reveals it after restoring geometry.
+    // can carry a new-window handler. It starts hidden (`visible: false`) and
+    // is revealed once its first screen is ready.
     let builder = builder.setup(|app| {
         logging::init(app.handle());
         let host = Arc::new(host::TauriHost::new(app.handle().clone()));
@@ -224,10 +221,6 @@ pub fn run() {
     // which avoids a visible jump. Visibility is
     // deliberately not persistent: shutdown and updater relaunches can observe
     // a transiently hidden window, which must not suppress every later launch.
-    // The page-load hook below reveals it once the webview paints its first
-    // frame, so `theme-init.js` has applied the OS-preferred `.dark` scope
-    // before the window becomes visible — otherwise WKWebView flashes its
-    // default white backing between show() and the first HTML paint.
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -241,47 +234,34 @@ pub fn run() {
                 .build(),
         );
 
-    // Reveal the main window on `PageLoadEvent::Finished`, not on
-    // `RunEvent::Ready`. Ready only guarantees plugin init + window-state
-    // geometry restore have finished — it does not wait for the webview to
-    // load the frontend, so on warm launches WKWebView is still on its
-    // default white backing when show() runs, producing the intermittent
-    // startup flash. Note windows already gate on Finished the same way
-    // (see `open_note_window` in windows.rs). `Once` fires exactly on the
-    // first Finished so reloads (⌘R, dev HMR, webview crash recovery)
-    // never re-steal focus. `on_page_load` also fires for note windows;
-    // filter by label so this handler only reveals the main one. Ready still
-    // matters as the point where the fallback reveal is armed, below.
-    let revealed_main = std::sync::Arc::new(std::sync::Once::new());
-
-    let builder = {
-        let revealed = std::sync::Arc::clone(&revealed_main);
-        builder.on_page_load(move |webview, payload| {
-            if webview.label() != windows::MAIN_WINDOW_LABEL {
-                return;
-            }
-            if !matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-                return;
-            }
-            revealed.call_once(|| {
-                windows::surface_main_window(webview.app_handle());
-            });
-        })
-    };
+    // The main window stays hidden until the frontend reports its first screen
+    // (`reveal_main_window`). `PageLoadEvent::Finished` arms the fallback for a
+    // slow graph open rather than revealing: it is the first moment
+    // `theme-init.js` has painted, so even the fallback never shows WKWebView's
+    // default white backing. `on_page_load` also fires for note windows and on
+    // every reload (⌘R, dev HMR, webview crash recovery); a fallback armed after
+    // the reveal is a no-op.
+    let builder = builder.on_page_load(|webview, payload| {
+        if webview.label() != windows::MAIN_WINDOW_LABEL
+            || !matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+        {
+            return;
+        }
+        let app = webview.app_handle();
+        app.state::<windows::MainWindowReveal>()
+            .arm_fallback(app, windows::FIRST_SCREEN_FALLBACK_DELAY);
+    });
 
     builder
-        // Serves note images (`assets/…`) to the webview. Registered as an
-        // *asynchronous* protocol on purpose: WebKit delivers custom-scheme
-        // requests on the main thread, and a synchronous handler (like the
-        // built-in `asset:` protocol this replaces) freezes the whole app for
-        // the duration of every uncached read, which can wait on an iCloud
-        // download.
+        // Asynchronous on purpose: `fs::asset_protocol` explains why a
+        // synchronous handler freezes the app.
         .register_asynchronous_uri_scheme_protocol(
             fs::asset_protocol::SCHEME,
             fs::asset_protocol::handle,
         )
         .manage(quit::QuitState::default())
         .manage(windows::WindowInit::default())
+        .manage(windows::MainWindowReveal::default())
         .invoke_handler({
             let desktop_commands: fn(tauri::ipc::Invoke) -> bool =
                 reflect_types::commands!(desktop_handler);
@@ -306,10 +286,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(move |app, event| match &event {
-            // Ready no longer reveals the main window — the page-load hook
-            // above does, once the webview has painted. It is still the first
-            // point where the window and an app handle both exist, so arm the
-            // fallback that reveals it anyway if that load never finishes.
+            // Ready is the first point where the window and an app handle both
+            // exist, so arm the fallback that reveals the main window anyway if
+            // its page never finishes loading.
             // (Arming from `.setup()` would silently replace the deep-link
             // registration hook, which Tauri stores as a single callback.)
             tauri::RunEvent::Ready => {
@@ -319,14 +298,8 @@ pub fn run() {
                 // (wake.rs).
                 #[cfg(target_os = "macos")]
                 wake::install(app);
-                let app = app.clone();
-                windows::arm_reveal_fallback(
-                    &revealed_main,
-                    windows::MAIN_WINDOW_LABEL,
-                    move || {
-                        windows::surface_main_window(&app);
-                    },
-                );
+                app.state::<windows::MainWindowReveal>()
+                    .arm_fallback(app, windows::REVEAL_FALLBACK_DELAY);
             }
             // Clicking the Dock icon is macOS's recovery path when an app has
             // no visible windows. Surface the hidden/minimized main window,
@@ -356,7 +329,7 @@ pub fn run() {
                 if code.is_none() && !windows.is_empty() {
                     api.prevent_exit();
                     quit.arm(windows);
-                    let _ = app.emit("app:quit-requested", ());
+                    let _ = app.emit(quit::QUIT_REQUESTED_EVENT, ());
                 }
             }
             tauri::RunEvent::WindowEvent {
@@ -368,8 +341,8 @@ pub fn run() {
                 // quit flush ran) can no longer confirm — settle its label or
                 // the surviving windows' quit would hang forever.
                 let quit = app.state::<quit::QuitState>();
-                if quit.settle(label) {
-                    app.exit(0);
+                if let Some(conclusion) = quit.settle(label) {
+                    quit::conclude(app, conclusion);
                 }
                 // Note windows adopt the main window's graph session and
                 // degrade silently without it (no indexing, sync, or rename

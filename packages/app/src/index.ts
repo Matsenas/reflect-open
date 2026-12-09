@@ -40,6 +40,7 @@ export { type WhatsNewPhase, type WhatsNewService } from './whats-new/whats-new-
 export { type FeedbackChannel, type ReviewService } from './review/review-service.ts'
 export { type ClipboardService } from './app/clipboard-service.ts'
 export {
+  formatRevealLabel,
   type OpenerService,
   type OpenerTransport,
   type SystemSettingsPane,
@@ -93,7 +94,6 @@ export {
   showsDayEvents,
   type CalendarEventsService,
 } from './calendar/calendar-events-service.ts'
-export { dailyArrivalIntent } from './daily/daily-arrivals.ts'
 export {
   createDayWindow,
   dateAtIndex,
@@ -102,7 +102,6 @@ export {
   indexWithin,
   neighborDate,
   PAST_DAYS,
-  type DayScrollPosition,
   type DayWindow,
   type DayWindowRadius,
 } from './daily/day-window.ts'
@@ -128,7 +127,7 @@ export {
   type Command,
   type CommandDeclaration,
 } from './commands/app-commands.ts'
-export { installNativeMenu } from './commands/app-menu.ts'
+export { installAppMenu } from './commands/app-menu.ts'
 export { attachFilesToNote } from './commands/attach-files.ts'
 export {
   copyNoteDeepLink,
@@ -140,14 +139,22 @@ export { formatBinding } from './commands/keybindings.ts'
 export { type KeymapService } from './commands/keymap-service.ts'
 export {
   type AppMenuEntry,
+  type AppMenuHost,
+  type AppMenuService,
   type AppSubmenuLayout,
-  type NativeContextMenuOptions,
-  type NativeMenuHost,
+  type NativeAppMenu,
   type NativeMenuItem,
   type NativeMenuPredefinedItem,
-  type NativeMenuService,
   type NativeSubmenu,
-} from './commands/native-menu-service.ts'
+} from './commands/app-menu-service.ts'
+export {
+  type ContextMenuAction,
+  type ContextMenuItem,
+  type ContextMenuOptions,
+  type ContextMenuSeparator,
+  type ContextMenuService,
+  type ContextMenuSubmenu,
+} from './commands/context-menu-service.ts'
 export { type NoteEntry, type PaletteHit, type PaletteSections } from './search/palette-entries.ts'
 export { type PaletteSearchService } from './search/palette-search-service.ts'
 export { deepLinkForRoute } from './navigation/deep-link-format.ts'
@@ -160,9 +167,19 @@ export {
 export {
   type NavigateOptions,
   type NavigationService,
+  type NavigationEntry,
   type NavigationState,
+  type ItemScrollPosition,
   type ScrollPosition,
 } from './navigation/navigation-service.ts'
+export {
+  advanceScreenStack,
+  popScreenStackByGesture,
+  settleScreenStack,
+  startScreenStack,
+  type StackLayerRole,
+  type StackTransition,
+} from './navigation/screen-stack.ts'
 export {
   effectiveDailyDate,
   focusedNotePathForRoute,
@@ -189,6 +206,7 @@ export {
   type WindowService,
 } from './app/window-service.ts'
 export {
+  type ConfirmOptions,
   type DialogFilter,
   type DialogService,
   type PickFilesOptions,

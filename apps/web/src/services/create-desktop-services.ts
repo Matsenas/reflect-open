@@ -13,6 +13,7 @@ import {
   type ClockService,
   type CoreAdapters,
   type GraphRole,
+  type IpcBridge,
   type IpcBridgeService,
   type LoggerService,
   type PlatformFacts,
@@ -23,15 +24,19 @@ import {
   createExceptionTelemetry,
   sentryExceptionTelemetrySdk,
 } from '@/lib/exception-telemetry.ts'
+import { createAndroidHttpService } from '@/services/android-http.ts'
 import { createNavigatorClipboardService } from '@/services/browser-clipboard.ts'
 import { createBrowserDialogService } from '@/services/browser-dialog.ts'
 import { createBrowserOpenerTransport } from '@/services/browser-opener.ts'
 import { createBrowserImageCodec } from '@/services/browser-image-codec.ts'
+import { createBrowserContextMenuService } from '@/services/browser-context-menu-service.tsx'
 import { createDomLifecycleAdapter } from '@/services/dom-lifecycle.ts'
 import type { HostKind } from '@/services/detect-platform.ts'
 import { createTauriDeepLinkSource } from '@/services/tauri-deep-link.ts'
+import { createSwiftDialogService } from '@/services/swift-dialog.ts'
 import { createTauriDialogService } from '@/services/tauri-dialog.ts'
-import { createTauriNativeMenuHost } from '@/services/native-menu.ts'
+import { createTauriAppMenuHost } from '@/services/tauri-app-menu-host.ts'
+import { createTauriContextMenuService } from '@/services/tauri-context-menu-service.ts'
 import { createTauriHttpService } from '@/services/tauri-http.ts'
 import { createTauriOpenerTransport } from '@/services/tauri-opener.ts'
 import { createTauriPathTransport } from '@/services/tauri-path.ts'
@@ -40,26 +45,25 @@ import { createTauriWindowHost } from '@/services/tauri-window.ts'
 import { createSwiftDeepLinkSource } from '@/services/swift-deep-link.ts'
 import { createSwiftHttpService } from '@/services/swift-http.ts'
 import { createSwiftNativeChromeHost } from '@/services/swift-native-chrome.ts'
-import { createSwiftOpenerTransport } from '@/services/swift-opener.ts'
+import { createHostOpenerTransport } from '@/services/host-opener.ts'
 
 /**
  * The host primitives that `boot.ts` builds once and shares between the layers.
  */
 export interface DesktopPrimitives {
   readonly ipc: IpcBridgeService
+  /**
+   * The transport under `ipc`, for shell commands outside the command table.
+   */
+  readonly transport: IpcBridge
   readonly clock: ClockService
   readonly logger: LoggerService
 }
 
-/**
- * The desktop app's core adapters for `hostKind`: the Tauri ones in the
- * Tauri shell, the Swift ones in the Swift shell, the browser ones in
- * plain-browser dev. `role` is this webview's window role.
- */
 export function createDesktopAdapters(
   facts: PlatformFacts,
   hostKind: HostKind,
-  { ipc, logger, clock }: DesktopPrimitives,
+  { ipc, transport, logger, clock }: DesktopPrimitives,
   role: GraphRole,
 ): Omit<CoreAdapters, 'ipc' | 'activity' | 'progress' | 'role' | 'createGraphServices'> {
   const common = {
@@ -89,6 +93,16 @@ export function createDesktopAdapters(
         path: createPosixPathTransport('/'),
         deepLink: createSwiftDeepLinkSource(ipc, logger),
       }
+    case 'android':
+      return {
+        ...common,
+        http: createAndroidHttpService(transport),
+        path: createPosixPathTransport('/'),
+        convertFileSrc: (filePath, protocol) => {
+          return `https://${protocol}.localhost/${encodeURIComponent(filePath)}`
+        },
+        deepLink: createNoDeepLinkSource(),
+      }
     case 'browser':
       return {
         ...common,
@@ -98,12 +112,6 @@ export function createDesktopAdapters(
   }
 }
 
-/**
- * The desktop app's host for the app layer: the window service, the lifecycle
- * service and the operations list over the page, the Tauri dialogs, updater
- * and native menus inside the Tauri shell, and Sentry exception telemetry
- * everywhere.
- */
 export function createDesktopHost(
   facts: PlatformFacts,
   hostKind: HostKind,
@@ -132,16 +140,25 @@ export function createDesktopHost(
         dialog: createTauriDialogService(),
         opener: createTauriOpenerTransport(),
         exceptionTelemetry,
-        updater: createTauriUpdaterAdapter(),
-        nativeMenu: createTauriNativeMenuHost(),
+        updater: createTauriUpdaterAdapter(facts),
+        appMenuHost: createTauriAppMenuHost(),
+        contextMenu: createTauriContextMenuService(),
       }
     case 'swift':
       return {
         ...common,
-        dialog: createBrowserDialogService(),
-        opener: createSwiftOpenerTransport(ipc),
+        dialog: createSwiftDialogService(ipc),
+        opener: createHostOpenerTransport(ipc),
         exceptionTelemetry,
         nativeChrome: createSwiftNativeChromeHost(window),
+      }
+    case 'android':
+      return {
+        ...common,
+        dialog: createBrowserDialogService(),
+        opener: createHostOpenerTransport(ipc),
+        exceptionTelemetry,
+        contextMenu: createBrowserContextMenuService(),
       }
     case 'browser':
       return {
@@ -149,6 +166,7 @@ export function createDesktopHost(
         dialog: createBrowserDialogService(),
         opener: createBrowserOpenerTransport(),
         exceptionTelemetry,
+        contextMenu: createBrowserContextMenuService(),
       }
   }
 }

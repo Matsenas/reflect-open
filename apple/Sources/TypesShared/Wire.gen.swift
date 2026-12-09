@@ -960,6 +960,123 @@ public struct ChatConversation: Codable, Sendable, Equatable {
     }
 }
 
+/// The account a sign-in connected.
+public struct ChatGptAccount: Codable, Sendable, Equatable {
+    public let email: String
+    public let name: String
+    public let planEnabled: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case email = "email"
+        case name = "name"
+        case planEnabled = "planEnabled"
+    }
+
+    public init(email: String, name: String, planEnabled: Bool) {
+        self.email = email
+        self.name = name
+        self.planEnabled = planEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.email = try container.decode(String.self, forKey: .email)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.planEnabled = try container.decode(Bool.self, forKey: .planEnabled)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(email, forKey: .email)
+        try container.encode(name, forKey: .name)
+        try container.encode(planEnabled, forKey: .planEnabled)
+    }
+}
+
+/// One model the account lists.
+public struct ChatGptModel: Codable, Sendable, Equatable {
+    public let id: String
+    public let label: String
+
+    private enum CodingKeys: String, CodingKey {
+        case id = "id"
+        case label = "label"
+    }
+
+    public init(id: String, label: String) {
+        self.id = id
+        self.label = label
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.label = try container.decode(String.self, forKey: .label)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(label, forKey: .label)
+    }
+}
+
+/// A started sign-in: the attempt to finish and the page to open.
+public struct ChatGptSignInStarted: Codable, Sendable, Equatable {
+    public let attemptId: String
+    public let url: String
+
+    private enum CodingKeys: String, CodingKey {
+        case attemptId = "attemptId"
+        case url = "url"
+    }
+
+    public init(attemptId: String, url: String) {
+        self.attemptId = attemptId
+        self.url = url
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.attemptId = try container.decode(String.self, forKey: .attemptId)
+        self.url = try container.decode(String.self, forKey: .url)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(attemptId, forKey: .attemptId)
+        try container.encode(url, forKey: .url)
+    }
+}
+
+/// A valid access token and whether it may use the plan.
+public struct ChatGptToken: Codable, Sendable, Equatable {
+    public let accessToken: String
+    public let planEnabled: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case accessToken = "accessToken"
+        case planEnabled = "planEnabled"
+    }
+
+    public init(accessToken: String, planEnabled: Bool) {
+        self.accessToken = accessToken
+        self.planEnabled = planEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.accessToken = try container.decode(String.self, forKey: .accessToken)
+        self.planEnabled = try container.decode(Bool.self, forKey: .planEnabled)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(accessToken, forKey: .accessToken)
+        try container.encode(planEnabled, forKey: .planEnabled)
+    }
+}
+
 /// One persisted exchange: the user message and everything the assistant did
 /// in response. The JSON columns are opaque strings here — the TS store owns
 /// their shapes and validates them on read.
@@ -1483,34 +1600,6 @@ extension ChromeTitle: Codable {
 }
 
 
-/// The content hash and model of one stored embedding chunk.
-public struct ChunkHash: Codable, Sendable, Equatable {
-    public let contentHash: String
-    public let modelId: String
-
-    private enum CodingKeys: String, CodingKey {
-        case contentHash = "contentHash"
-        case modelId = "modelId"
-    }
-
-    public init(contentHash: String, modelId: String) {
-        self.contentHash = contentHash
-        self.modelId = modelId
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.contentHash = try container.decode(String.self, forKey: .contentHash)
-        self.modelId = try container.decode(String.self, forKey: .modelId)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(contentHash, forKey: .contentHash)
-        try container.encode(modelId, forKey: .modelId)
-    }
-}
-
 /// One embedding chunk near a query vector.
 public struct ChunkHit: Codable, Sendable, Equatable {
     public let path: String
@@ -1556,6 +1645,52 @@ public struct ChunkHit: Codable, Sendable, Equatable {
         try container.encode(text, forKey: .text)
         try container.encode(isPrivate, forKey: .isPrivate)
         try container.encode(distance, forKey: .distance)
+    }
+}
+
+/// One chunk of a note for `embed_note_chunks`, built in TS (`@reflect/core`
+/// chunker). A chunk whose hash already has a row under the runtime's model
+/// keeps its vector and refreshes its metadata. The runtime embeds every other
+/// chunk.
+public struct ChunkToEmbed: Codable, Sendable, Equatable {
+    public let heading: String?
+    public let posFrom: Int64
+    public let posTo: Int64
+    public let text: String
+    public let contentHash: String
+
+    private enum CodingKeys: String, CodingKey {
+        case heading = "heading"
+        case posFrom = "posFrom"
+        case posTo = "posTo"
+        case text = "text"
+        case contentHash = "contentHash"
+    }
+
+    public init(heading: String?, posFrom: Int64, posTo: Int64, text: String, contentHash: String) {
+        self.heading = heading
+        self.posFrom = posFrom
+        self.posTo = posTo
+        self.text = text
+        self.contentHash = contentHash
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.heading = try container.decodeIfPresent(String.self, forKey: .heading)
+        self.posFrom = try container.decode(Int64.self, forKey: .posFrom)
+        self.posTo = try container.decode(Int64.self, forKey: .posTo)
+        self.text = try container.decode(String.self, forKey: .text)
+        self.contentHash = try container.decode(String.self, forKey: .contentHash)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(heading, forKey: .heading)
+        try container.encode(posFrom, forKey: .posFrom)
+        try container.encode(posTo, forKey: .posTo)
+        try container.encode(text, forKey: .text)
+        try container.encode(contentHash, forKey: .contentHash)
     }
 }
 
@@ -1651,7 +1786,7 @@ public enum ContactsAuthorization: String, Codable, Sendable, Equatable, CaseIte
     case unavailable = "unavailable"
 }
 
-/// The directories and user agent the iOS shell starts the core with.
+/// The directories and user agent a native shell starts the core with.
 public struct CoreStartConfig: Codable, Sendable, Equatable {
     public let appDataDir: String?
     public let documentDir: String?
@@ -1729,6 +1864,50 @@ public struct DailyNoteRow: Codable, Sendable, Equatable {
         try container.encode(preview, forKey: .preview)
         try container.encode(mtime, forKey: .mtime)
         try container.encode(isPrivate, forKey: .isPrivate)
+    }
+}
+
+/// `plugin:mobile-dialog|confirm` arguments: an alert with a title, a
+/// message, and two buttons. The result is whether the user chose `confirm`.
+public struct DialogConfirmArgs: Codable, Sendable, Equatable {
+    public let title: String
+    public let message: String
+    public let confirm: String
+    public let cancel: String
+    public let destructive: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case title = "title"
+        case message = "message"
+        case confirm = "confirm"
+        case cancel = "cancel"
+        case destructive = "destructive"
+    }
+
+    public init(title: String, message: String, confirm: String, cancel: String, destructive: Bool) {
+        self.title = title
+        self.message = message
+        self.confirm = confirm
+        self.cancel = cancel
+        self.destructive = destructive
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.message = try container.decode(String.self, forKey: .message)
+        self.confirm = try container.decode(String.self, forKey: .confirm)
+        self.cancel = try container.decode(String.self, forKey: .cancel)
+        self.destructive = try container.decode(Bool.self, forKey: .destructive)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(title, forKey: .title)
+        try container.encode(message, forKey: .message)
+        try container.encode(confirm, forKey: .confirm)
+        try container.encode(cancel, forKey: .cancel)
+        try container.encode(destructive, forKey: .destructive)
     }
 }
 
@@ -1846,59 +2025,36 @@ extension EmbedStatus: Codable {
 }
 
 
-/// One chunk of a note, built in TS (`@reflect/core` chunker). `vector` is
-/// present only for new/changed chunks — `None` means "this chunk's hash
-/// already has a row; keep its vector, refresh its metadata" (positions and
-/// headings shift when text moves above an unchanged chunk).
-public struct EmbeddedChunk: Codable, Sendable, Equatable {
-    public let heading: String?
-    public let posFrom: Int64
-    public let posTo: Int64
-    public let text: String
-    public let contentHash: String
-    public let modelId: String
-    public let vector: [Float]?
+/// One note that gets embeddings, with the state a backfill compares.
+public struct EmbeddableNote: Codable, Sendable, Equatable {
+    public let path: String
+    public let fileHash: String
+    public let embedded: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case heading = "heading"
-        case posFrom = "posFrom"
-        case posTo = "posTo"
-        case text = "text"
-        case contentHash = "contentHash"
-        case modelId = "modelId"
-        case vector = "vector"
+        case path = "path"
+        case fileHash = "fileHash"
+        case embedded = "embedded"
     }
 
-    public init(heading: String?, posFrom: Int64, posTo: Int64, text: String, contentHash: String, modelId: String, vector: [Float]?) {
-        self.heading = heading
-        self.posFrom = posFrom
-        self.posTo = posTo
-        self.text = text
-        self.contentHash = contentHash
-        self.modelId = modelId
-        self.vector = vector
+    public init(path: String, fileHash: String, embedded: Bool) {
+        self.path = path
+        self.fileHash = fileHash
+        self.embedded = embedded
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.heading = try container.decodeIfPresent(String.self, forKey: .heading)
-        self.posFrom = try container.decode(Int64.self, forKey: .posFrom)
-        self.posTo = try container.decode(Int64.self, forKey: .posTo)
-        self.text = try container.decode(String.self, forKey: .text)
-        self.contentHash = try container.decode(String.self, forKey: .contentHash)
-        self.modelId = try container.decode(String.self, forKey: .modelId)
-        self.vector = try container.decodeIfPresent([Float].self, forKey: .vector)
+        self.path = try container.decode(String.self, forKey: .path)
+        self.fileHash = try container.decode(String.self, forKey: .fileHash)
+        self.embedded = try container.decode(Bool.self, forKey: .embedded)
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(heading, forKey: .heading)
-        try container.encode(posFrom, forKey: .posFrom)
-        try container.encode(posTo, forKey: .posTo)
-        try container.encode(text, forKey: .text)
-        try container.encode(contentHash, forKey: .contentHash)
-        try container.encode(modelId, forKey: .modelId)
-        try container.encode(vector, forKey: .vector)
+        try container.encode(path, forKey: .path)
+        try container.encode(fileHash, forKey: .fileHash)
+        try container.encode(embedded, forKey: .embedded)
     }
 }
 
@@ -1907,7 +2063,7 @@ public struct EmbeddedChunk: Codable, Sendable, Equatable {
 public enum EventName: String, Codable, Sendable, Equatable, CaseIterable {
     case indexChanged = "index:changed"
     case indexReconcile = "index:reconcile"
-    case indexWritten = "index:written"
+    case indexCommitted = "index:committed"
     case noteMoved = "note:moved"
 }
 
@@ -2597,6 +2753,57 @@ public struct IcloudSweepOutcome: Codable, Sendable, Equatable {
     }
 }
 
+/// What a write of the index projection committed.
+public struct IndexCommit: Codable, Sendable, Equatable {
+    public let seq: UInt64?
+
+    private enum CodingKeys: String, CodingKey {
+        case seq = "seq"
+    }
+
+    public init(seq: UInt64?) {
+        self.seq = seq
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.seq = try container.decodeIfPresent(UInt64.self, forKey: .seq)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(seq, forKey: .seq)
+    }
+}
+
+/// The payload of [`EventName::IndexCommitted`].
+public struct IndexCommitted: Codable, Sendable, Equatable {
+    public let seq: UInt64
+    public let paths: [String]?
+
+    private enum CodingKeys: String, CodingKey {
+        case seq = "seq"
+        case paths = "paths"
+    }
+
+    public init(seq: UInt64, paths: [String]?) {
+        self.seq = seq
+        self.paths = paths
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.seq = try container.decode(UInt64.self, forKey: .seq)
+        self.paths = try container.decodeIfPresent([String].self, forKey: .paths)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(seq, forKey: .seq)
+        try container.encode(paths, forKey: .paths)
+    }
+}
+
 /// One `touch` entry: re-stamp `path`'s stored mtime to `mtime` (epoch ms, as
 /// listed by the file walk).
 public struct IndexTouch: Codable, Sendable, Equatable {
@@ -3183,7 +3390,7 @@ extension LocalNoteRead: Codable {
 
 
 /// A confirmation the shell shows before it sends the item's intent: an
-/// action sheet (a popover on iPad) with one destructive button and Cancel.
+/// alert with one destructive button and Cancel.
 public struct MenuConfirm: Codable, Sendable, Equatable {
     public let title: String
     public let message: String?
@@ -3228,12 +3435,12 @@ public struct MenuItemActionData: Codable, Sendable, Equatable {
     public let id: String
     public let title: String
     public let icon: String?
-    public let destructive: Bool?
+    public let destructive: Bool
     public let disabled: Bool?
     public let checked: Bool?
     public let confirm: MenuConfirm?
 
-    public init(id: String, title: String, icon: String?, destructive: Bool?, disabled: Bool?, checked: Bool?, confirm: MenuConfirm?) {
+    public init(id: String, title: String, icon: String?, destructive: Bool, disabled: Bool?, checked: Bool?, confirm: MenuConfirm?) {
         self.id = id
         self.title = title
         self.icon = icon
@@ -3272,7 +3479,7 @@ extension MenuItem: Codable {
             let idValue = try container.decode(String.self, forKey: CodingKeys("id"))
             let titleValue = try container.decode(String.self, forKey: CodingKeys("title"))
             let iconValue = try container.decodeIfPresent(String.self, forKey: CodingKeys("icon"))
-            let destructiveValue = try container.decodeIfPresent(Bool.self, forKey: CodingKeys("destructive"))
+            let destructiveValue = try container.decode(Bool.self, forKey: CodingKeys("destructive"))
             let disabledValue = try container.decodeIfPresent(Bool.self, forKey: CodingKeys("disabled"))
             let checkedValue = try container.decodeIfPresent(Bool.self, forKey: CodingKeys("checked"))
             let confirmValue = try container.decodeIfPresent(MenuConfirm.self, forKey: CodingKeys("confirm"))
@@ -3294,7 +3501,7 @@ extension MenuItem: Codable {
             try container.encode(data.id, forKey: CodingKeys("id"))
             try container.encode(data.title, forKey: CodingKeys("title"))
             try container.encodeIfPresent(data.icon, forKey: CodingKeys("icon"))
-            try container.encodeIfPresent(data.destructive, forKey: CodingKeys("destructive"))
+            try container.encode(data.destructive, forKey: CodingKeys("destructive"))
             try container.encodeIfPresent(data.disabled, forKey: CodingKeys("disabled"))
             try container.encodeIfPresent(data.checked, forKey: CodingKeys("checked"))
             try container.encodeIfPresent(data.confirm, forKey: CodingKeys("confirm"))
@@ -3378,6 +3585,29 @@ public struct MovedNoteAddress: Codable, Sendable, Equatable {
         try container.encode(pathKey, forKey: .pathKey)
         try container.encode(basenameKey, forKey: .basenameKey)
         try container.encode(dailyDate, forKey: .dailyDate)
+    }
+}
+
+/// `plugin:network|status` result, and the `plugin:network:changed` payload.
+public struct NetworkStatus: Codable, Sendable, Equatable {
+    public let expensive: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case expensive = "expensive"
+    }
+
+    public init(expensive: Bool) {
+        self.expensive = expensive
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.expensive = try container.decode(Bool.self, forKey: .expensive)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(expensive, forKey: .expensive)
     }
 }
 
@@ -3620,6 +3850,34 @@ public struct NotePrivacy: Codable, Sendable, Equatable {
     }
 }
 
+/// A note's text as the `note_read` command returns it.
+public struct NoteRead: Codable, Sendable, Equatable {
+    public let content: String
+    public let hash: String
+
+    private enum CodingKeys: String, CodingKey {
+        case content = "content"
+        case hash = "hash"
+    }
+
+    public init(content: String, hash: String) {
+        self.content = content
+        self.hash = hash
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.content = try container.decode(String.self, forKey: .content)
+        self.hash = try container.decode(String.self, forKey: .hash)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(content, forKey: .content)
+        try container.encode(hash, forKey: .hash)
+    }
+}
+
 /// The core fields of one note row.
 public struct NoteRow: Codable, Sendable, Equatable {
     public let path: String
@@ -3668,31 +3926,94 @@ public struct NoteRow: Codable, Sendable, Equatable {
     }
 }
 
+/// One note with the tasks that a read selected from it.
+public struct NoteTasks: Codable, Sendable, Equatable {
+    public let path: String
+    public let hash: String
+    public let title: String
+    public let dailyDate: String?
+    public let isPinned: Bool
+    public let pinnedOrder: Double?
+    public let updatedAt: Int64
+    public let tasks: [TaskRow]
+
+    private enum CodingKeys: String, CodingKey {
+        case path = "path"
+        case hash = "hash"
+        case title = "title"
+        case dailyDate = "dailyDate"
+        case isPinned = "isPinned"
+        case pinnedOrder = "pinnedOrder"
+        case updatedAt = "updatedAt"
+        case tasks = "tasks"
+    }
+
+    public init(path: String, hash: String, title: String, dailyDate: String?, isPinned: Bool, pinnedOrder: Double?, updatedAt: Int64, tasks: [TaskRow]) {
+        self.path = path
+        self.hash = hash
+        self.title = title
+        self.dailyDate = dailyDate
+        self.isPinned = isPinned
+        self.pinnedOrder = pinnedOrder
+        self.updatedAt = updatedAt
+        self.tasks = tasks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.path = try container.decode(String.self, forKey: .path)
+        self.hash = try container.decode(String.self, forKey: .hash)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.dailyDate = try container.decodeIfPresent(String.self, forKey: .dailyDate)
+        self.isPinned = try container.decode(Bool.self, forKey: .isPinned)
+        self.pinnedOrder = try container.decodeIfPresent(Double.self, forKey: .pinnedOrder)
+        self.updatedAt = try container.decode(Int64.self, forKey: .updatedAt)
+        self.tasks = try container.decode([TaskRow].self, forKey: .tasks)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(path, forKey: .path)
+        try container.encode(hash, forKey: .hash)
+        try container.encode(title, forKey: .title)
+        try container.encode(dailyDate, forKey: .dailyDate)
+        try container.encode(isPinned, forKey: .isPinned)
+        try container.encode(pinnedOrder, forKey: .pinnedOrder)
+        try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(tasks, forKey: .tasks)
+    }
+}
+
 /// What a note write left on disk.
 public struct NoteWriteOutcome: Codable, Sendable, Equatable {
     public let modifiedMs: UInt64?
     public let merged: String?
+    public let hash: String
 
     private enum CodingKeys: String, CodingKey {
         case modifiedMs = "modifiedMs"
         case merged = "merged"
+        case hash = "hash"
     }
 
-    public init(modifiedMs: UInt64?, merged: String?) {
+    public init(modifiedMs: UInt64?, merged: String?, hash: String) {
         self.modifiedMs = modifiedMs
         self.merged = merged
+        self.hash = hash
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.modifiedMs = try container.decodeIfPresent(UInt64.self, forKey: .modifiedMs)
         self.merged = try container.decodeIfPresent(String.self, forKey: .merged)
+        self.hash = try container.decode(String.self, forKey: .hash)
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(modifiedMs, forKey: .modifiedMs)
         try container.encode(merged, forKey: .merged)
+        try container.encode(hash, forKey: .hash)
     }
 }
 
@@ -4464,6 +4785,30 @@ public struct ScanOrphan: Codable, Sendable, Equatable {
     }
 }
 
+/// `plugin:screen|keep_awake` arguments: whether the web app needs the screen
+/// to stay on.
+public struct ScreenKeepAwakeArgs: Codable, Sendable, Equatable {
+    public let keepAwake: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case keepAwake = "keepAwake"
+    }
+
+    public init(keepAwake: Bool) {
+        self.keepAwake = keepAwake
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.keepAwake = try container.decode(Bool.self, forKey: .keepAwake)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(keepAwake, forKey: .keepAwake)
+    }
+}
+
 /// One search hit, before the frontend derives its display fields.
 public struct SearchHitRow: Codable, Sendable, Equatable {
     public let path: String
@@ -4967,71 +5312,74 @@ public struct TagFacet: Codable, Sendable, Equatable {
     }
 }
 
-/// One task row with the fields of its note that the task list shows.
-public struct TaskRow: Codable, Sendable, Equatable {
-    public let notePath: String
-    public let astPath: String
-    public let markdown: String
-    public let breadcrumbs: String
-    public let checked: Bool
-    public let noteTitle: String
-    public let dailyDate: String?
-    public let isPinned: Bool
-    public let pinnedOrder: Double?
-    public let updatedAt: Int64
+/// The result of one read of the tasks.
+public struct TaskRead: Codable, Sendable, Equatable {
+    public let seq: UInt64
+    public let notes: [NoteTasks]
 
     private enum CodingKeys: String, CodingKey {
-        case notePath = "notePath"
-        case astPath = "astPath"
-        case markdown = "markdown"
-        case breadcrumbs = "breadcrumbs"
-        case checked = "checked"
-        case noteTitle = "noteTitle"
-        case dailyDate = "dailyDate"
-        case isPinned = "isPinned"
-        case pinnedOrder = "pinnedOrder"
-        case updatedAt = "updatedAt"
+        case seq = "seq"
+        case notes = "notes"
     }
 
-    public init(notePath: String, astPath: String, markdown: String, breadcrumbs: String, checked: Bool, noteTitle: String, dailyDate: String?, isPinned: Bool, pinnedOrder: Double?, updatedAt: Int64) {
-        self.notePath = notePath
-        self.astPath = astPath
-        self.markdown = markdown
-        self.breadcrumbs = breadcrumbs
-        self.checked = checked
-        self.noteTitle = noteTitle
-        self.dailyDate = dailyDate
-        self.isPinned = isPinned
-        self.pinnedOrder = pinnedOrder
-        self.updatedAt = updatedAt
+    public init(seq: UInt64, notes: [NoteTasks]) {
+        self.seq = seq
+        self.notes = notes
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.notePath = try container.decode(String.self, forKey: .notePath)
-        self.astPath = try container.decode(String.self, forKey: .astPath)
-        self.markdown = try container.decode(String.self, forKey: .markdown)
-        self.breadcrumbs = try container.decode(String.self, forKey: .breadcrumbs)
-        self.checked = try container.decode(Bool.self, forKey: .checked)
-        self.noteTitle = try container.decode(String.self, forKey: .noteTitle)
-        self.dailyDate = try container.decodeIfPresent(String.self, forKey: .dailyDate)
-        self.isPinned = try container.decode(Bool.self, forKey: .isPinned)
-        self.pinnedOrder = try container.decodeIfPresent(Double.self, forKey: .pinnedOrder)
-        self.updatedAt = try container.decode(Int64.self, forKey: .updatedAt)
+        self.seq = try container.decode(UInt64.self, forKey: .seq)
+        self.notes = try container.decode([NoteTasks].self, forKey: .notes)
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(notePath, forKey: .notePath)
+        try container.encode(seq, forKey: .seq)
+        try container.encode(notes, forKey: .notes)
+    }
+}
+
+/// One task of a note.
+public struct TaskRow: Codable, Sendable, Equatable {
+    public let astPath: [UInt32]
+    public let markdown: String
+    public let breadcrumbs: [String]
+    public let checked: Bool
+    public let dueDate: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case astPath = "astPath"
+        case markdown = "markdown"
+        case breadcrumbs = "breadcrumbs"
+        case checked = "checked"
+        case dueDate = "dueDate"
+    }
+
+    public init(astPath: [UInt32], markdown: String, breadcrumbs: [String], checked: Bool, dueDate: String?) {
+        self.astPath = astPath
+        self.markdown = markdown
+        self.breadcrumbs = breadcrumbs
+        self.checked = checked
+        self.dueDate = dueDate
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.astPath = try container.decode([UInt32].self, forKey: .astPath)
+        self.markdown = try container.decode(String.self, forKey: .markdown)
+        self.breadcrumbs = try container.decode([String].self, forKey: .breadcrumbs)
+        self.checked = try container.decode(Bool.self, forKey: .checked)
+        self.dueDate = try container.decodeIfPresent(String.self, forKey: .dueDate)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(astPath, forKey: .astPath)
         try container.encode(markdown, forKey: .markdown)
         try container.encode(breadcrumbs, forKey: .breadcrumbs)
         try container.encode(checked, forKey: .checked)
-        try container.encode(noteTitle, forKey: .noteTitle)
-        try container.encode(dailyDate, forKey: .dailyDate)
-        try container.encode(isPinned, forKey: .isPinned)
-        try container.encode(pinnedOrder, forKey: .pinnedOrder)
-        try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(dueDate, forKey: .dueDate)
     }
 }
 
@@ -5617,6 +5965,9 @@ public enum ShellCommandName: String, Sendable {
     case recordingActionPerformed = "plugin:recording|action_performed"
     case webAuthStart = "plugin:web-auth|start"
     case hapticsImpactLight = "plugin:mobile-haptics|impact_light"
+    case networkStatus = "plugin:network|status"
+    case dialogConfirm = "plugin:mobile-dialog|confirm"
+    case screenKeepAwake = "plugin:screen|keep_awake"
     case appStoreGetEnvironment = "plugin:app-store|get_environment"
     case appStoreSync = "plugin:app-store|sync"
     case appStorePresentOfferCodeRedeemSheet = "plugin:app-store|present_offer_code_redeem_sheet"
@@ -5626,4 +5977,5 @@ public enum ShellCommandName: String, Sendable {
     case iapGetProductStatus = "plugin:iap|get_product_status"
     case hostLog = "host.log"
     case hostOpenUrl = "host.open_url"
+    case hostShareLogs = "host.share_logs"
 }

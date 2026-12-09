@@ -1,34 +1,29 @@
 import { act } from '@/test-utils/act.ts'
 import { page, userEvent } from 'vitest/browser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { GitSyncState, Settings } from '@reflect/core'
+import type { FailedAudioMemo, GitSyncState, Settings } from '@reflect/core'
 import {
   createTestDatabaseService,
   createTestAppStoreService,
+  createTestEmbeddingRuntimeService,
   createTestClassicAccessService,
   createTestCoreServices,
   createTestGitSyncService,
   createTestGitHostConnector,
+  createTestNetworkService,
   createTestPlatformService,
   createTestSubscriptionService,
   seedNotes,
   type TestClassicAccessService,
+  type TestEmbeddingRuntimeService,
   type TestSubscriptionService,
 } from '@reflect/core/testing'
+import { createTestDialogService, type TestDialogService } from '@reflect/app/testing'
 import '@/test-utils/locator.ts'
 import { TERMS_OF_USE_URL } from '@/mobile/legal-urls.ts'
 import { MOBILE_PLATFORM, renderInApp } from '@/test-utils/render-in-app.tsx'
 import { MobileSettings } from './settings.tsx'
 import { swipeDrawerClosed } from '@/test-utils/drawer.ts'
-
-/**
- * The mobile Settings screen (the pushed card that replaced the bottom
- * sheet): the graph row disclosing into the Graphs screen, appearance and
- * editor preferences writing the shared settings document, the Git repository
- * group's plain-language status + Stop syncing through the sync controller, the
- * one door to a repository, the device's Accounts group, and graceful
- * degradation where the graph runs no sync lifecycle.
- */
 
 function connected(status: Extract<GitSyncState, { phase: 'connected' }>['status']): GitSyncState {
   return {
@@ -69,6 +64,23 @@ interface MountOptions {
    * The Reflect Classic grant; none by default.
    */
   classicAccess?: TestClassicAccessService
+  /**
+   * The embedding runtime; `unsupported` by default.
+   */
+  embeddingRuntime?: TestEmbeddingRuntimeService
+  /**
+   * Whether the connection is expensive; free by default.
+   */
+  expensive?: boolean
+  dialog?: TestDialogService
+  /**
+   * The audio memos that failed to transcribe; none by default.
+   */
+  failedMemos?: FailedAudioMemo[]
+  /**
+   * The graph root; `/g` by default.
+   */
+  root?: string
 }
 
 /**
@@ -93,6 +105,10 @@ async function mount(options?: MountOptions) {
     }),
     ...(options?.subscription === undefined ? {} : { subscription: options.subscription }),
     ...(options?.classicAccess === undefined ? {} : { classicAccess: options.classicAccess }),
+    embeddingRuntime:
+      options?.embeddingRuntime ??
+      createTestEmbeddingRuntimeService({ status: { status: 'unsupported' } }),
+    network: createTestNetworkService({ expensive: options?.expensive ?? false }),
   })
   if (options?.githubSignedIn !== false) {
     await core.githubAuth.save({ kind: 'pat', token: 'ghp_test' })
@@ -103,21 +119,27 @@ async function mount(options?: MountOptions) {
   ])
   // Spied before the render: the provider hands this function to the screen.
   const updateSettings = vi.spyOn(core.settings, 'update')
+  vi.spyOn(core.audioMemo, 'listFailedTranscriptions').mockResolvedValue(options?.failedMemos ?? [])
+  const retryTranscription = vi.spyOn(core.audioMemo, 'retryTranscription').mockResolvedValue()
   const view = await renderInApp(<MobileSettings />, {
     core,
-    graph: { root: '/g', name: 'Field Notes', generation: 1 },
+    graph: { root: options?.root ?? '/g', name: 'Field Notes', generation: 1 },
     mobile: { kind: options?.storageKind ?? 'icloud' },
     route: { kind: 'settings', page: 'main' },
     settings: options?.settings,
+    ...(options?.dialog === undefined ? {} : { appServices: { dialog: options.dialog } }),
   })
-  return Object.assign(view, { gitSync, gitHostConnector, updateSettings, appStore })
+  return Object.assign(view, {
+    gitSync,
+    gitHostConnector,
+    updateSettings,
+    appStore,
+    retryTranscription,
+  })
 }
 
 type MountedSettings = Awaited<ReturnType<typeof mount>>
 
-/**
- * Wait until the settings document holds `patch`.
- */
 async function expectSettings(view: MountedSettings, patch: Partial<Settings>): Promise<void> {
   await vi.waitFor(() => expect(view.core.settings.get()).toMatchObject(patch))
 }
@@ -222,6 +244,59 @@ describe('MobileSettings', () => {
     await expectSettings(view, { editorBulletAfterHeading: false })
   })
 
+  it('turns semantic search on and shows the model download', async () => {
+    const embeddingRuntime = createTestEmbeddingRuntimeService({
+      status: { status: 'uninitialized' },
+    })
+    const view = await mount({ embeddingRuntime })
+
+    await userEvent.click(page.getByRole('switch', { name: 'Semantic search' }))
+    await expectSettings(view, { semanticSearchEnabled: true })
+
+    await act(() => {
+      embeddingRuntime.setStatus({
+        status: 'loading',
+        progress: { downloaded: 100_000_000, total: 400_000_000 },
+      })
+    })
+    await expect.element(page.getByText('Downloading 25%')).toBeVisible()
+  })
+
+  it('asks before it downloads the model over cellular', async () => {
+    const embeddingRuntime = createTestEmbeddingRuntimeService({
+      status: { status: 'uninitialized' },
+      downloaded: false,
+    })
+    const dialog = createTestDialogService({ confirmed: false })
+    const view = await mount({ embeddingRuntime, expensive: true, dialog })
+
+    await userEvent.click(page.getByRole('switch', { name: 'Semantic search' }))
+    await vi.waitFor(() => expect(dialog.calls().map((call) => call.kind)).toEqual(['confirm']))
+    expect(view.core.settings.get().semanticSearchEnabled).toBe(false)
+
+    dialog.setConfirm(true)
+    await userEvent.click(page.getByRole('switch', { name: 'Semantic search' }))
+    await expectSettings(view, { semanticSearchEnabled: true })
+  })
+
+  it('offers to load the model again after a failed load', async () => {
+    const embeddingRuntime = createTestEmbeddingRuntimeService({
+      status: { status: 'failed', message: 'offline' },
+    })
+    await mount({ embeddingRuntime, settings: { semanticSearchEnabled: true } })
+
+    await expect.element(page.getByText('Couldn’t load the model: offline')).toBeVisible()
+    const ensures = embeddingRuntime.ensureCalls()
+    await userEvent.click(page.getByRole('button', { name: 'Try again' }))
+    await vi.waitFor(() => expect(embeddingRuntime.ensureCalls()).toBe(ensures + 1))
+  })
+
+  it('hides semantic search where the runtime is unsupported', async () => {
+    await mount()
+
+    await expect.element(page.getByText('Semantic search')).not.toBeInTheDocument()
+  })
+
   it('toggles audio transcription formatting', async () => {
     const user = userEvent
     const view = await mount()
@@ -236,6 +311,34 @@ describe('MobileSettings', () => {
     await user.click(toggle)
 
     await expectSettings(view, { transcriptionFormat: false })
+  })
+
+  it('lists a failed transcription and retries it', async () => {
+    const user = userEvent
+    const view = await mount({
+      failedMemos: [
+        {
+          base: '2026-12-01-0900',
+          title: 'Audio memo 9:00 AM',
+          message: 'The audio file is corrupt',
+        },
+      ],
+    })
+
+    await expect.element(page.getByText('Audio memo 9:00 AM')).toBeInTheDocument()
+
+    await user.click(page.getByRole('button', { name: 'Retry' }))
+
+    await vi.waitFor(() => expect(view.retryTranscription).toHaveBeenCalledWith('2026-12-01-0900'))
+  })
+
+  it('hides the failed transcriptions when every memo transcribed', async () => {
+    await mount()
+
+    await expect
+      .element(page.getByRole('switch', { name: 'Transcription auto-format' }))
+      .toBeInTheDocument()
+    await expect.element(page.getByText('Failed transcriptions')).not.toBeInTheDocument()
   })
 
   it('edits the AI chat system prompt', async () => {
@@ -330,6 +433,20 @@ describe('MobileSettings', () => {
     await mount()
 
     await expect.element(page.getByText('Quick notes')).not.toBeInTheDocument()
+  })
+
+  it('offers the ChatGPT plan sign-in on iOS', async () => {
+    await mount({ ios: true })
+
+    await expect.element(page.getByRole('button', { name: 'Use your ChatGPT plan' })).toBeVisible()
+  })
+
+  it('hides the ChatGPT plan sign-in outside iOS', async () => {
+    await mount()
+
+    await expect
+      .element(page.getByRole('button', { name: 'Use your ChatGPT plan' }))
+      .not.toBeInTheDocument()
   })
 
   it('tracks a prompt that hydrates while its editor is open', async () => {
@@ -568,6 +685,32 @@ describe('MobileSettings', () => {
 
     await expect.element(page.getByText('Keychain denied')).toBeVisible()
     await expect.element(page.getByRole('button', { name: 'Sign out of GitHub' })).toBeVisible()
+  })
+
+  it('shows a log share that failed under Feedback', async () => {
+    const view = await mount({ ios: true })
+    vi.spyOn(view.core.diagnostics, 'shareLogs').mockRejectedValueOnce(
+      new Error('no window presents the share sheet'),
+    )
+
+    await userEvent.click(page.getByRole('button', { name: 'Share logs' }))
+
+    await expect.element(page.getByText('no window presents the share sheet')).toBeVisible()
+  })
+
+  it('asks for Keep Downloaded while a note download stalls', async () => {
+    const root = '/private/var/mobile/Library/Mobile Documents/iCloud~app/Documents/Field Notes'
+    const view = await mount({ ios: true, root })
+    view.core.icloudNative.setFirstPending(`${root}/notes/a.md`)
+    await act(() => view.core.clock.advance(10 * 60_000))
+
+    await expect.element(page.getByText(/touch and hold the Field Notes folder/)).toBeVisible()
+    view.appServices.opener.failWith(new Error('no app opens the URL'))
+    await userEvent.click(page.getByRole('button', { name: 'Open Files' }))
+    await expect.element(page.getByText(/could not open the Files app/)).toBeVisible()
+
+    await userEvent.click(page.getByRole('button', { name: 'I’ve Set This Up' }))
+    await expect.element(page.getByRole('button', { name: 'Open Files' })).not.toBeInTheDocument()
   })
 
   it('offers no sign-in for a plain-HTTP remote', async () => {

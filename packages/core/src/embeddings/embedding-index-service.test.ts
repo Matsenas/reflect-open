@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  TEST_EMBED_MODEL,
+  TEST_EMBED_DIMENSIONS,
   createTestDatabaseService,
   createTestEmbeddingIndexService,
   createTestEmbeddingRuntimeService,
@@ -7,44 +9,19 @@ import {
   createTestLoggerService,
   createTestNoteFileService,
   seedNotes,
-  type TestDatabaseService,
 } from '../testing/index.ts'
 import { sleep } from '@ocavue/utils'
 
 const NOTE_PATH = 'notes/a.md'
 
-function seedStoredRows(
-  database: TestDatabaseService,
-  rows: ReadonlyArray<{ content_hash: string; model_id: string }>,
-): void {
-  if (rows.length === 0) {
-    return
-  }
-  seedNotes(database, [{ path: NOTE_PATH, markdown: '' }])
-  database.invoke('embed_apply', {
-    path: NOTE_PATH,
-    chunks: rows.map((row) => ({
-      heading: null,
-      posFrom: 0,
-      posTo: 0,
-      text: '',
-      contentHash: row.content_hash,
-      modelId: row.model_id,
-      vector: Array.from({ length: 384 }, () => 0),
-    })),
-    generation: database.generation(),
-  })
-}
-
 /**
  * An embedding index over fakes: a note on "disk" at `path` (default
- * {@link NOTE_PATH}), stored hash+model rows for the diff, and capture of
- * the embedded texts and the chunk writes. `descriptions` are the
- * `<asset>.reflect.md` sidecars; any other sidecar read is a `notFound`.
+ * {@link NOTE_PATH}), and capture of the embedded texts and the chunk
+ * writes. `descriptions` are the `<asset>.reflect.md` sidecars; any other
+ * sidecar read is a `notFound`.
  */
 function setup(options: {
   content: string
-  storedRows: Array<{ content_hash: string; model_id: string }>
   path?: string
   descriptions?: Record<string, string>
   /**
@@ -59,7 +36,6 @@ function setup(options: {
   const path = options.path ?? NOTE_PATH
   const evictedSidecars = options.evictedSidecars ?? []
   const database = createTestDatabaseService()
-  seedStoredRows(database, options.storedRows)
   const runtime = createTestEmbeddingRuntimeService({ vectors: () => [0.5, 0.5] })
   const index = createTestEmbeddingIndexService({
     database,
@@ -81,156 +57,61 @@ function setup(options: {
   }
 }
 
-const MODEL = 'all-MiniLM-L6-v2'
-
 describe('embedNote', () => {
   it('never embeds a template — boilerplate must not reach retrieval', async () => {
     const { index, embedded, applied, removed } = setup({
       path: 'templates/journal.md',
       content: '# Journal\n\nMood:\n\nGratitude:\n',
-      storedRows: [],
     })
     const count = await index.embedNote({
       path: 'templates/journal.md',
       generation: 1,
       fileGeneration: 1,
-      modelId: MODEL,
     })
-    expect(count).toBe(0)
+    expect(count).toBeNull()
     expect(embedded()).toHaveLength(0)
     expect(applied()).toHaveLength(0)
     expect(removed()).toHaveLength(0)
   })
 
   it('skips an iCloud-evicted note without touching its stored vectors', async () => {
-    // Reading an evicted note would force a blocking on-demand download —
-    // the backfill must skip it, and must not embed_remove: the
-    // pre-eviction vectors stay valid until new content materializes.
+    // Reading an evicted note forces a blocking on-demand download, so the
+    // backfill skips it. It also writes no empty set: the pre-eviction vectors
+    // stay valid until new content materializes.
     const { index, embedded, applied, removed } = setup({
       content: '# One\n\nAlpha text.\n',
-      storedRows: [],
       evicted: true,
     })
     const count = await index.embedNote({
       path: 'notes/a.md',
       generation: 1,
       fileGeneration: 1,
-      modelId: MODEL,
     })
-    expect(count).toBe(0)
+    expect(count).toBeNull()
     expect(embedded()).toHaveLength(0)
     expect(applied()).toHaveLength(0)
     expect(removed()).toHaveLength(0)
   })
 
   it('embeds everything for a brand-new note', async () => {
-    const { index, embedded, applied } = setup({
+    const { index, embedded } = setup({
       content: '# One\n\nAlpha text.\n\n# Two\n\nBeta text.\n',
-      storedRows: [],
     })
     const count = await index.embedNote({
       path: 'notes/a.md',
       generation: 1,
       fileGeneration: 1,
-      modelId: MODEL,
     })
     expect(count).toBe(2)
-    expect(embedded()).toHaveLength(1) // one batched embed_texts call
-    expect(applied()[0]!.chunks.every((chunk) => chunk.vector !== null)).toBe(true)
+    expect(embedded()).toHaveLength(1) // one batched embed_note_chunks call
   })
 
-  it('the hash-skip embeds nothing when stored hashes match', async () => {
-    const content = '# One\n\nAlpha text.\n'
-    // First pass captures the chunk hash the second pass will find "stored".
-    const first = setup({ content, storedRows: [] })
-    await first.index.embedNote({
-      path: 'notes/a.md',
-      generation: 1,
-      fileGeneration: 1,
-      modelId: MODEL,
-    })
-    const hash = first.applied()[0]!.chunks[0]!.contentHash
-
-    const second = setup({
-      content,
-      storedRows: [{ content_hash: hash, model_id: MODEL }],
-    })
-    const count = await second.index.embedNote({
-      path: 'notes/a.md',
-      generation: 1,
-      fileGeneration: 1,
-      modelId: MODEL,
-    })
-    expect(count).toBe(0)
-    expect(second.embedded()).toHaveLength(0) // nothing re-embedded()
-    expect(second.applied()[0]!.chunks[0]!.vector).toBeNull() // metadata-only row
-  })
-
-  it('a model change re-embeds chunks whose hashes are unchanged', async () => {
-    const content = '# One\n\nAlpha text.\n'
-    const first = setup({ content, storedRows: [] })
-    await first.index.embedNote({
-      path: 'notes/a.md',
-      generation: 1,
-      fileGeneration: 1,
-      modelId: MODEL,
-    })
-    const hash = first.applied()[0]!.chunks[0]!.contentHash
-
-    const second = setup({
-      content,
-      storedRows: [{ content_hash: hash, model_id: 'old-model' }],
-    })
-    const count = await second.index.embedNote({
-      path: 'notes/a.md',
-      generation: 1,
-      fileGeneration: 1,
-      modelId: MODEL,
-    })
-    expect(count).toBe(1) // same hash, different model → new vector
-    expect(second.embedded()).toHaveLength(1)
-  })
-
-  it('duplicate-hash chunks only skip as many embeds as rows exist', async () => {
-    // Two byte-identical sections (above the runt-merge threshold) produce
-    // two chunks with one hash.
-    const section = `# A\n\n${'The same sentence again. '.repeat(12)}\n`
-    const dup = section + section
-    const first = setup({ content: dup, storedRows: [] })
-    await first.index.embedNote({
-      path: 'notes/a.md',
-      generation: 1,
-      fileGeneration: 1,
-      modelId: MODEL,
-    })
-    const hashes = first.applied()[0]!.chunks.map((chunk) => chunk.contentHash)
-    expect(hashes[0]).toBe(hashes[1]) // genuinely duplicated chunks
-
-    // Only ONE stored row for that hash: exactly one chunk may skip; the
-    // other must re-embed (vector present), or apply_chunks errors loudly.
-    const second = setup({
-      content: dup,
-      storedRows: [{ content_hash: hashes[0]!, model_id: MODEL }],
-    })
-    const count = await second.index.embedNote({
-      path: 'notes/a.md',
-      generation: 1,
-      fileGeneration: 1,
-      modelId: MODEL,
-    })
-    expect(count).toBe(1)
-    const sent = second.applied()[0]!.chunks
-    expect(sent.filter((chunk) => chunk.vector === null)).toHaveLength(1)
-    expect(sent.filter((chunk) => chunk.vector !== null)).toHaveLength(1)
-  })
-
-  it('an emptied note drops its chunks via embed_remove', async () => {
-    const { index, applied, removed } = setup({ content: '\n', storedRows: [] })
+  it('an emptied note writes an empty chunk set', async () => {
+    const { index, applied, removed } = setup({ content: '\n' })
     const count = await index.embedNote({
       path: 'notes/a.md',
       generation: 1,
       fileGeneration: 1,
-      modelId: MODEL,
     })
     expect(count).toBe(0)
     expect(applied()).toHaveLength(0)
@@ -244,14 +125,12 @@ describe('embedNote', () => {
   it('embeds asset description chunks after the note’s own chunks', async () => {
     const { index, applied } = setup({
       content: IMAGE_NOTE,
-      storedRows: [],
       descriptions: { 'assets/pic.png.reflect.md': PIC_DESCRIPTION },
     })
     const count = await index.embedNote({
       path: 'notes/a.md',
       generation: 1,
       fileGeneration: 1,
-      modelId: MODEL,
     })
     expect(count).toBeGreaterThanOrEqual(2) // note chunk(s) + the asset chunk
 
@@ -266,89 +145,60 @@ describe('embedNote', () => {
   })
 
   it('skips the whole note while a referenced sidecar is evicted — chunks survive', async () => {
-    // embed_apply replaces the note's entire chunk set; applying without the
-    // evicted sidecar's body would silently drop its previously embedded()
-    // chunks, and sidecars are untracked so nothing would restore them.
+    // embed_note_chunks replaces the note's entire chunk set. Applying without the
+    // evicted sidecar's body drops its previously embedded chunks, and sidecars
+    // are untracked, so nothing restores them.
     const { index, embedded, applied, removed } = setup({
       content: IMAGE_NOTE,
-      storedRows: [{ content_hash: 'previously-stored', model_id: MODEL }],
       evictedSidecars: ['assets/pic.png.reflect.md'],
     })
     const count = await index.embedNote({
       path: 'notes/a.md',
       generation: 1,
       fileGeneration: 1,
-      modelId: MODEL,
     })
-    expect(count).toBe(0)
+    expect(count).toBeNull()
     expect(embedded()).toHaveLength(0)
     expect(applied()).toHaveLength(0)
     expect(removed()).toHaveLength(0)
   })
 
   it('a note without a description for its asset embeds only its own text', async () => {
-    const { index, applied } = setup({ content: IMAGE_NOTE, storedRows: [] })
-    await index.embedNote({ path: 'notes/a.md', generation: 1, fileGeneration: 1, modelId: MODEL })
+    const { index, applied } = setup({ content: IMAGE_NOTE })
+    await index.embedNote({
+      path: 'notes/a.md',
+      generation: 1,
+      fileGeneration: 1,
+    })
     expect(applied()[0]!.chunks.every((chunk) => chunk.posFrom < IMAGE_NOTE.length)).toBe(true)
   })
 
-  it('the hash-skip covers unchanged asset description chunks', async () => {
-    const descriptions = { 'assets/pic.png.reflect.md': PIC_DESCRIPTION }
-    const first = setup({ content: IMAGE_NOTE, storedRows: [], descriptions })
-    await first.index.embedNote({
-      path: 'notes/a.md',
-      generation: 1,
-      fileGeneration: 1,
-      modelId: MODEL,
-    })
-    const storedRows = first.applied()[0]!.chunks.map((chunk) => ({
-      content_hash: chunk.contentHash,
-      model_id: MODEL,
-    }))
-
-    const second = setup({ content: IMAGE_NOTE, storedRows, descriptions })
-    const count = await second.index.embedNote({
-      path: 'notes/a.md',
-      generation: 1,
-      fileGeneration: 1,
-      modelId: MODEL,
-    })
-    expect(count).toBe(0)
-    expect(second.embedded()).toHaveLength(0)
-  })
-
-  it('a rewritten description re-embeds only the asset chunk', async () => {
+  it('a rewritten description changes only the asset chunk hash', async () => {
     const first = setup({
       content: IMAGE_NOTE,
-      storedRows: [],
       descriptions: { 'assets/pic.png.reflect.md': PIC_DESCRIPTION },
     })
     await first.index.embedNote({
       path: 'notes/a.md',
       generation: 1,
       fileGeneration: 1,
-      modelId: MODEL,
     })
-    const storedRows = first.applied()[0]!.chunks.map((chunk) => ({
-      content_hash: chunk.contentHash,
-      model_id: MODEL,
-    }))
-
     const second = setup({
       content: IMAGE_NOTE,
-      storedRows,
       descriptions: {
         'assets/pic.png.reflect.md': '---\nreflectAsset: true\n---\n\nNow a snowy mountain pass.\n',
       },
     })
-    const count = await second.index.embedNote({
+    await second.index.embedNote({
       path: 'notes/a.md',
       generation: 1,
       fileGeneration: 1,
-      modelId: MODEL,
     })
-    expect(count).toBe(1)
-    expect(second.embedded()).toEqual([['Now a snowy mountain pass.']])
+
+    const before = first.applied()[0]!.chunks.map((chunk) => chunk.contentHash)
+    const after = second.applied()[0]!.chunks.map((chunk) => chunk.contentHash)
+    expect(after.slice(0, -1)).toEqual(before.slice(0, -1))
+    expect(after.at(-1)).not.toBe(before.at(-1))
   })
 })
 
@@ -375,7 +225,7 @@ function setupGraph(options?: { unreadable?: string[] }) {
       if (unreadable.some((marker) => text.includes(marker))) {
         throw new Error(`cannot embed ${text.trim()}`)
       }
-      return Array.from({ length: 384 }, (_, i) => (i === 0 ? 1 : 0))
+      return Array.from({ length: TEST_EMBED_DIMENSIONS }, (_, i) => (i === 0 ? 1 : 0))
     },
   })
   const noteFile = createTestNoteFileService({
@@ -408,8 +258,16 @@ async function queueDrained(): Promise<void> {
 describe('removeNote', () => {
   it('drops the chunks and vectors of a note', async () => {
     const { index, storedPaths } = setupGraph()
-    await index.embedNote({ path: 'notes/a.md', generation: 1, fileGeneration: 1, modelId: MODEL })
-    await index.embedNote({ path: 'notes/b.md', generation: 1, fileGeneration: 1, modelId: MODEL })
+    await index.embedNote({
+      path: 'notes/a.md',
+      generation: 1,
+      fileGeneration: 1,
+    })
+    await index.embedNote({
+      path: 'notes/b.md',
+      generation: 1,
+      fileGeneration: 1,
+    })
 
     await index.removeNote('notes/a.md', 1)
 
@@ -421,14 +279,14 @@ describe('removeNote', () => {
 describe('backfill', () => {
   it('embeds every indexed note but the templates, in path order, with progress', async () => {
     const { index, storedPaths } = setupGraph()
-    const progress: Array<[number, number]> = []
+    const progress: Array<[number, number, boolean]> = []
 
     const result = await index.backfill({
       generation: 3,
       fileGeneration: 1,
-      modelId: MODEL,
-      onProgress: (done, total) => {
-        progress.push([done, total])
+      modelId: TEST_EMBED_MODEL,
+      onProgress: (visited, total, working) => {
+        progress.push([visited, total, working])
       },
     })
 
@@ -438,60 +296,69 @@ describe('backfill', () => {
       ['notes/b.md', 3],
     ])
     expect(progress).toEqual([
-      [1, 2],
-      [2, 2],
+      [1, 2, true],
+      [2, 2, true],
     ])
     expect(storedPaths()).toEqual(['notes/a.md', 'notes/b.md'])
   })
 
-  it('embeds nothing on a second pass (the hash-skip)', async () => {
-    const { index, runtime } = setupGraph()
-    await index.backfill({ generation: 3, fileGeneration: 1, modelId: MODEL })
-    const embedded = runtime.embedCalls().length
+  it('reports a pass over unchanged notes as not working', async () => {
+    const { index } = setupGraph()
+    await index.backfill({ generation: 3, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
+    const progress: Array<[number, number, boolean]> = []
 
-    await expect(
-      index.backfill({ generation: 3, fileGeneration: 1, modelId: MODEL }),
-    ).resolves.toBe('completed')
+    await index.backfill({
+      generation: 3,
+      fileGeneration: 1,
+      modelId: TEST_EMBED_MODEL,
+      onProgress: (visited, total, working) => {
+        progress.push([visited, total, working])
+      },
+    })
 
-    expect(runtime.embedCalls()).toHaveLength(embedded)
+    expect(progress).toEqual([
+      [1, 2, false],
+      [2, 2, false],
+    ])
+  })
+
+  it('reads every note again after a rebuild wiped the embedding tables', async () => {
+    const { index, database } = setupGraph()
+    await index.backfill({ generation: 7, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
+    database.invoke('index_clear', { generation: database.generation() })
+    seedNotes(database, NOTES)
+
+    await index.backfill({ generation: 7, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
+
+    expect(index.applied().map((apply) => apply.path)).toEqual([
+      'notes/a.md',
+      'notes/b.md',
+      'notes/a.md',
+      'notes/b.md',
+    ])
   })
 
   it('logs one summary line per pass', async () => {
     const { index, logger } = setupGraph()
 
-    await index.backfill({ generation: 3, fileGeneration: 1, modelId: MODEL })
-    await index.backfill({ generation: 3, fileGeneration: 1, modelId: MODEL })
+    await index.backfill({ generation: 3, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
+    await index.backfill({ generation: 3, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
 
-    expect(logger.getInfos()).toEqual([
-      {
-        message: 'embedding backfill finished',
-        cause: {
-          outcome: 'completed',
-          modelId: MODEL,
-          generation: 3,
-          notes: 2,
-          done: 2,
-          notesEmbedded: 2,
-          chunksEmbedded: 2,
-          failed: 0,
-          elapsedMs: 0,
-        },
+    const summary = (embedded: number) => ({
+      message: 'embedding backfill finished',
+      cause: {
+        outcome: 'completed',
+        modelId: TEST_EMBED_MODEL,
+        generation: 3,
+        notes: 2,
+        done: 2,
+        notesEmbedded: embedded,
+        chunksEmbedded: embedded,
+        failed: 0,
+        elapsedMs: 0,
       },
-      {
-        message: 'embedding backfill finished',
-        cause: {
-          outcome: 'completed',
-          modelId: MODEL,
-          generation: 3,
-          notes: 2,
-          done: 2,
-          notesEmbedded: 0,
-          chunksEmbedded: 0,
-          failed: 0,
-          elapsedMs: 0,
-        },
-      },
-    ])
+    })
+    expect(logger.getInfos()).toEqual([summary(2), summary(0)])
   })
 
   it('aborts between notes once the signal aborts', async () => {
@@ -501,7 +368,7 @@ describe('backfill', () => {
     const result = await index.backfill({
       generation: 3,
       fileGeneration: 1,
-      modelId: MODEL,
+      modelId: TEST_EMBED_MODEL,
       onProgress: () => {
         controller.abort()
       },
@@ -519,7 +386,7 @@ describe('backfill', () => {
     const { index, logger } = setupGraph({ unreadable: ['Alpha'] })
 
     await expect(
-      index.backfill({ generation: 3, fileGeneration: 1, modelId: MODEL }),
+      index.backfill({ generation: 3, fileGeneration: 1, modelId: TEST_EMBED_MODEL }),
     ).resolves.toBe('completed')
 
     expect(index.applied().map((apply) => apply.path)).toEqual(['notes/b.md'])
@@ -535,7 +402,7 @@ describe('backfill', () => {
     database.close()
 
     await expect(
-      index.backfill({ generation: 3, fileGeneration: 1, modelId: MODEL }),
+      index.backfill({ generation: 3, fileGeneration: 1, modelId: TEST_EMBED_MODEL }),
     ).resolves.toBe('failed')
     expect(logger.getInfos().map((entry) => entry.cause)).toMatchObject([
       { outcome: 'failed', notes: 0, done: 0 },
@@ -546,7 +413,7 @@ describe('backfill', () => {
 describe('follow', () => {
   it('backfills, then embeds the notes of each applied batch', async () => {
     const { index, indexLifecycle, noteFile } = setupGraph()
-    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: MODEL })
+    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
     await queueDrained()
     expect(index.applied().map((apply) => apply.path)).toEqual(['notes/a.md', 'notes/b.md'])
 
@@ -562,7 +429,7 @@ describe('follow', () => {
 
   it('drops the vectors of a removed note', async () => {
     const { index, indexLifecycle, storedPaths } = setupGraph()
-    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: MODEL })
+    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
     await queueDrained()
 
     indexLifecycle.emitApplied([{ kind: 'remove', path: 'notes/a.md' }], 7)
@@ -573,23 +440,73 @@ describe('follow', () => {
     stop()
   })
 
-  it('ignores a sync pass', async () => {
-    const { index, indexLifecycle } = setupGraph()
-    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: MODEL })
+  it('backfills after a sync pass, reading only the notes whose file changed', async () => {
+    const { index, indexLifecycle, database, noteFile } = setupGraph()
+    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
     await queueDrained()
-    const before = index.applied().length
+    const changed = { path: 'notes/b.md', markdown: '# B\n\nRewritten text.\n' }
+    noteFile.set(changed.path, changed.markdown)
+    seedNotes(database, [changed])
 
     indexLifecycle.emitApplied(null, 7)
     await queueDrained()
 
-    expect(index.applied()).toHaveLength(before)
-    expect(index.removed()).toEqual([])
+    expect(index.applied().map((apply) => apply.path)).toEqual([
+      'notes/a.md',
+      'notes/b.md',
+      'notes/b.md',
+    ])
     stop()
+  })
+
+  it('re-reads a verified note once it was embedded or removed again', async () => {
+    const { index, indexLifecycle } = setupGraph()
+    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
+    await queueDrained()
+
+    indexLifecycle.emitApplied(
+      [
+        { kind: 'upsert', path: 'notes/a.md' },
+        { kind: 'remove', path: 'notes/b.md' },
+      ],
+      7,
+    )
+    indexLifecycle.emitApplied(null, 7)
+    await queueDrained()
+
+    expect(index.applied().map((apply) => apply.path)).toEqual([
+      'notes/a.md',
+      'notes/b.md',
+      'notes/a.md',
+      'notes/a.md',
+      'notes/b.md',
+    ])
+    stop()
+  })
+
+  it('re-reads a changed note whose work a stopped follow skipped', async () => {
+    const { index, indexLifecycle } = setupGraph()
+    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
+    await queueDrained()
+    // An asset description change re-indexes the note, its file hash unchanged.
+    indexLifecycle.emitApplied([{ kind: 'upsert', path: 'notes/a.md' }], 7)
+    stop()
+    await queueDrained()
+
+    const restart = index.follow({ generation: 7, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
+    await queueDrained()
+
+    expect(index.applied().map((apply) => apply.path)).toEqual([
+      'notes/a.md',
+      'notes/b.md',
+      'notes/a.md',
+    ])
+    restart()
   })
 
   it('ignores a delayed emit from a superseded index session', async () => {
     const { index, indexLifecycle } = setupGraph()
-    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: MODEL })
+    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
     await queueDrained()
     const applied = index.applied().length
 
@@ -604,7 +521,7 @@ describe('follow', () => {
 
   it('never embeds asset-file changes riding the same batches', async () => {
     const { index, indexLifecycle } = setupGraph()
-    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: MODEL })
+    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
     await queueDrained()
     const applied = index.applied().length
 
@@ -624,7 +541,7 @@ describe('follow', () => {
 
   it('skips the work still queued when it stops, and hears no later batch', async () => {
     const { index, indexLifecycle } = setupGraph()
-    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: MODEL })
+    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
     // Queued behind the backfill, which has not started yet.
     indexLifecycle.emitApplied([{ kind: 'remove', path: 'notes/a.md' }], 7)
     stop()
@@ -637,7 +554,7 @@ describe('follow', () => {
 
   it('logs one failing note and goes on with the queue', async () => {
     const { index, indexLifecycle, logger, noteFile, unwritable } = setupGraph()
-    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: MODEL })
+    const stop = index.follow({ generation: 7, fileGeneration: 1, modelId: TEST_EMBED_MODEL })
     await queueDrained()
     const applied = index.applied().length
 

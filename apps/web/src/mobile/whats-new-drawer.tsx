@@ -7,7 +7,8 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react'
-import { SiDiscord, SiGithub } from '@icons-pack/react-simple-icons'
+import SiDiscord from '@icons-pack/react-simple-icons/icons/SiDiscord'
+import SiGithub from '@icons-pack/react-simple-icons/icons/SiGithub'
 import { Mail, Star } from 'lucide-react'
 import type { FeedbackChannel, WhatsNewItem } from '@reflect/app'
 import { marketingVersion } from '@reflect/core'
@@ -187,7 +188,7 @@ function WhatsNewPages({
               }}
             >
               <Star />
-              {rated ? 'Write a review' : 'Rate Reflect'}
+              <span>{rated ? 'Write a review' : 'Rate Reflect'}</span>
             </Button>
             <p className="mt-5 flex items-center gap-3 text-sm text-text-secondary">
               <span aria-hidden className="h-px flex-1 bg-border" />

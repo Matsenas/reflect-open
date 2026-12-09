@@ -1,7 +1,5 @@
 export {
   APICallError,
-  defaultSettingsMiddleware,
-  generateText,
   isStepCount,
   NoObjectGeneratedError,
   NoOutputGeneratedError,
@@ -12,6 +10,7 @@ export {
 } from 'ai'
 export type {
   LanguageModel,
+  LanguageModelMiddleware,
   ModelMessage,
   Tool,
   ToolExecutionOptions,

@@ -1,12 +1,12 @@
 import { anySignal } from '@/lib/any-signal.ts'
 
 /**
- * Quiet time (ms) after the last scroll event before a scroll counts as settled.
+ * Quiet time after the last scroll event before a scroll counts as settled.
  */
 const SETTLE_IDLE_MS = 120
 
 /**
- * Mouse travel (px) before a press becomes a drag, so a click stays a click.
+ * Mouse travel before a press becomes a drag, so a click stays a click.
  */
 const DRAG_THRESHOLD_PX = 4
 
@@ -21,15 +21,18 @@ export interface ScrollSettleOptions {
    * The scroller to watch. Its `scroll-snap-type` axis is the mouse drag axis.
    */
   element: HTMLElement
-  /**
-   * Called each time the element settles.
-   */
   onSettle: () => void
   /**
-   * Called when the last finger lifts from a touch that scrolled the element.
-   * A settle report always follows.
+   * Called when the last finger lifts from a touch that scrolled the element,
+   * or when a mouse drag is released. A settle report always follows.
    */
   onRelease?: (() => void) | undefined
+  /**
+   * Called when a press on the element ends: the last finger lifts, a mouse
+   * click is released, or the release scroll of a mouse drag stops. It runs
+   * after any settle report of that press, with `isTouching` already false.
+   */
+  onPressEnd?: (() => void) | undefined
   /**
    * Stops the watch and any mouse drag in progress.
    */
@@ -78,13 +81,12 @@ export function watchScrollSettle({
   element,
   onSettle,
   onRelease,
+  onPressEnd,
   signal,
   isSettled,
   dragHandle = element,
 }: ScrollSettleOptions): ScrollSettleWatch {
-  // Fingers that landed on the element and have not lifted.
   const fingers = new Set<number>()
-  // A mouse drag or its release scroll is running.
   let mouseDragging = false
   let gestures = 0
   // The touch in progress has scrolled the element, so it counted as a gesture.
@@ -141,7 +143,10 @@ export function watchScrollSettle({
       }
       // `touchend` fires on the node the finger landed on, and does not bubble
       // to `element` once that node is removed, so the listeners go on the node.
-      const target = event.target as HTMLElement | null
+      const target: GlobalEventHandlers | null =
+        event.target instanceof HTMLElement || event.target instanceof SVGElement
+          ? event.target
+          : null
       target?.addEventListener('touchend', release, { passive: true, signal: gesture.signal })
       target?.addEventListener('touchcancel', release, { passive: true, signal: gesture.signal })
       endSnapTail()
@@ -152,18 +157,17 @@ export function watchScrollSettle({
     for (const touch of event.changedTouches) {
       fingers.delete(touch.identifier)
     }
-    if (fingers.size === 0) {
-      gesture.abort()
-      if (touchScrolled) {
-        onRelease?.()
-      }
-    }
-    if (isTouching()) {
+    if (fingers.size > 0) {
       return
     }
-    if (pending) {
+    gesture.abort()
+    if (touchScrolled) {
+      onRelease?.()
+    }
+    if (!mouseDragging && pending) {
       settleOrWait()
     }
+    onPressEnd?.()
   }
   element.addEventListener(
     'wheel',
@@ -182,7 +186,6 @@ export function watchScrollSettle({
       }
       if (snapTail) {
         if (isSettled?.() ?? false) {
-          // No new report.
           extendSnapTail()
           return
         }
@@ -261,6 +264,7 @@ export function watchScrollSettle({
     const finish = (): void => {
       controller.abort()
       flush()
+      onPressEnd?.()
     }
 
     // On the window, so the drag goes on when the mouse leaves the element.
@@ -288,9 +292,11 @@ export function watchScrollSettle({
       released.abort()
       if (!dragging) {
         controller.abort()
+        onPressEnd?.()
         return
       }
       suppressNextClick()
+      onRelease?.()
       // Snap turned back on moves the element to its snap position at the next
       // layout, which the read forces. Safari makes that move a jump
       // (docs/mobile-motion.md), so snap goes off again within the same task,

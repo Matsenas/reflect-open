@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { isModEvent } from '@meowdown/core'
 
 /**
- * Multi-select over a flat, ordered list of string keys — the rows as they
- * render, top to bottom — which the caller passes in (`orderedKeys`). Two
+ * Multi-select over a flat, ordered list of string keys, the rows as they
+ * render, top to bottom, which the caller passes in (`orderedKeys`). Two
  * cursors drive range selection: `anchor` is the fixed end set by a plain click
  * / toggle, `cursor` is the moving end a shifted click or arrow extends to. Both
  * are refs, not state: they steer the next gesture but never the render (only
@@ -19,28 +19,31 @@ import { isModEvent } from '@meowdown/core'
  */
 export interface ListSelection {
   selected: ReadonlySet<string>
+  /**
+   * The keys selected now, read live. The function keeps its identity.
+   */
+  getSelected: () => ReadonlySet<string>
   selectedCount: number
   isSelected: (key: string) => boolean
-  /** Exactly this key is selected (e.g. the state that opens an inline editor). */
-  isSoleSelected: (key: string) => boolean
-  /** Apply a row click, honoring ⌘/Ctrl (toggle) and Shift (range) modifiers. */
+  /**
+   * Apply a row click, honoring ⌘/Ctrl (toggle) and Shift (range) modifiers.
+   */
   clickSelect: (key: string, event: Pick<MouseEvent, 'metaKey' | 'ctrlKey' | 'shiftKey'>) => void
-  /** Replace the selection with these visible keys, normalized to render order. */
+  /**
+   * Replace the selection with these visible keys, normalized to render order.
+   */
   select: (keys: readonly string[]) => void
   selectAll: () => void
   clear: () => void
-  /** ↑/↓: move a single selection by one in the flat order. */
   move: (direction: 1 | -1) => void
-  /** Shift+↑/↓: extend the range from the anchor by one. */
   extend: (direction: 1 | -1) => void
   /**
-   * The row the next gesture pivots on — the moving end (`cursor`), else the
-   * `anchor` — read live from the refs, never render order.
+   * The row the next gesture pivots on, the moving end (`cursor`), else the
+   * `anchor`, read live from the refs, never render order.
    */
   activeKey: () => string | null
 }
 
-/** Clamp `index` into `[0, length)`. */
 function clamp(index: number, length: number): number {
   return Math.max(0, Math.min(index, length - 1))
 }
@@ -53,6 +56,11 @@ export function useListSelection(orderedKeys: readonly string[]): ListSelection 
   useEffect(() => {
     orderRef.current = orderedKeys
   })
+  const selectedRef = useRef(selected)
+  // A layout effect, so a handler that runs right after a commit reads this selection.
+  useLayoutEffect(() => {
+    selectedRef.current = selected
+  })
   const anchorRef = useRef<string | null>(null)
   const cursorRef = useRef<string | null>(null)
 
@@ -61,10 +69,7 @@ export function useListSelection(orderedKeys: readonly string[]): ListSelection 
   // only runs when the set of rows actually changes.
   useEffect(() => {
     const valid = new Set(orderedKeys)
-    // Reconcile the selection to a changed visible order; the functional update
-    // returns the same Set when nothing vanished, so steady-state renders never
-    // cascade.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reconciles the selection to a changed order; returns the same Set when nothing vanished, so renders never cascade
     setSelected((current) => {
       return [...current].every((key) => valid.has(key))
         ? current
@@ -183,12 +188,13 @@ export function useListSelection(orderedKeys: readonly string[]): ListSelection 
   )
 
   const activeKey = useCallback(() => cursorRef.current ?? anchorRef.current, [])
+  const getSelected = useCallback(() => selectedRef.current, [])
 
   return {
     selected,
+    getSelected,
     selectedCount: selected.size,
     isSelected: (key) => selected.has(key),
-    isSoleSelected: (key) => selected.size === 1 && selected.has(key),
     clickSelect,
     select,
     selectAll,

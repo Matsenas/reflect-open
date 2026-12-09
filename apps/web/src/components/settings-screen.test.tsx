@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { page, userEvent } from 'vitest/browser'
 import type { Locator } from 'vitest/browser'
 import {
+  TEST_EMBED_MODEL,
   createTestDatabaseService,
   createTestCoreServices,
   createTestEmbeddingRuntimeService,
@@ -13,13 +14,13 @@ import {
 } from '@reflect/core/testing'
 import {
   DEFAULT_SETTINGS,
+  type FailedAudioMemo,
   type GraphSessionService,
   type Settings,
   formatFullDate,
 } from '@reflect/core'
 import { NoteTemplatesProvider } from '@/providers/note-templates-provider.tsx'
 import { ShortcutsProvider } from '@/providers/shortcuts-provider.tsx'
-import { UpdateProvider } from '@/providers/update-provider.tsx'
 import { V1ImportProvider } from '@/providers/v1-import-provider.tsx'
 import { expectLocatorToHaveCount } from '@/test-utils/expect.ts'
 import { renderInApp } from '@/test-utils/render-in-app.tsx'
@@ -30,11 +31,13 @@ import { SettingsScreen } from './settings-screen.tsx'
 let stored: Partial<Settings>
 let openGraph: TestOpenGraph
 let embedRuntime: TestEmbeddingRuntimeService
+let failedMemos: FailedAudioMemo[]
 
 // The services of the rendered app; set by `renderScreen`.
 let core: ReturnType<typeof createCore>
 let forget: MockInstance<GraphSessionService['forgetRecent']>
 let deleteGraph: MockInstance<GraphSessionService['deleteGraph']>
+let retryTranscription: MockInstance<(base: string) => Promise<void>>
 
 /**
  * Every settings document the app persisted, oldest first.
@@ -58,6 +61,8 @@ async function renderScreen(): Promise<void> {
   core = createCore()
   forget = vi.spyOn(core.graphSession, 'forgetRecent').mockResolvedValue()
   deleteGraph = vi.spyOn(core.graphSession, 'deleteGraph').mockResolvedValue()
+  vi.spyOn(core.audioMemo, 'listFailedTranscriptions').mockResolvedValue(failedMemos)
+  retryTranscription = vi.spyOn(core.audioMemo, 'retryTranscription').mockResolvedValue()
   await renderInApp(
     <>
       <SettingsScreen />
@@ -72,15 +77,13 @@ async function renderScreen(): Promise<void> {
       }),
       // The Note templates section shares the "New template" dialog state
       // (templates provider). The Import section hands the picked zip to the
-      // workspace's V1 import.
+      // workspace's Reflect Classic import.
       wrapper: (children) => (
-        <UpdateProvider autoCheck={false}>
-          <ShortcutsProvider>
-            <NoteTemplatesProvider>
-              <V1ImportProvider>{children}</V1ImportProvider>
-            </NoteTemplatesProvider>
-          </ShortcutsProvider>
-        </UpdateProvider>
+        <ShortcutsProvider>
+          <NoteTemplatesProvider>
+            <V1ImportProvider>{children}</V1ImportProvider>
+          </NoteTemplatesProvider>
+        </ShortcutsProvider>
       ),
     },
   )
@@ -91,7 +94,7 @@ function radio(name: RegExp): Locator {
 }
 
 /**
- * Clicks a radio's option card — the `<input>` itself is `sr-only`.
+ * Clicks a radio's option card, the `<input>` itself is `sr-only`.
  */
 async function pickRadio(name: RegExp): Promise<void> {
   const label = radio(name).element().closest('label')
@@ -103,6 +106,7 @@ async function pickRadio(name: RegExp): Promise<void> {
 
 beforeEach(() => {
   stored = {}
+  failedMemos = []
   openGraph = { root: '/graphs/work', name: 'Work', generation: 1, indexGeneration: 7 }
   embedRuntime = createTestEmbeddingRuntimeService({ status: { status: 'uninitialized' } })
 })
@@ -133,6 +137,33 @@ describe('SettingsScreen', () => {
 
     await expect.element(toggle).toHaveAttribute('aria-checked', 'false')
     await vi.waitFor(() => expect(saved().at(-1)).toMatchObject({ transcriptionFormat: false }))
+  })
+
+  it('lists a failed transcription and retries it', async () => {
+    failedMemos = [
+      {
+        base: '2026-12-01-0900',
+        title: 'Audio memo 9:00 AM',
+        message: 'The audio file is corrupt',
+      },
+    ]
+    await renderScreen()
+
+    await expect.element(page.getByText('Audio memo 9:00 AM')).toBeInTheDocument()
+    await expect.element(page.getByText('The audio file is corrupt')).toBeInTheDocument()
+
+    await page.getByRole('button', { name: 'Retry' }).click()
+
+    await vi.waitFor(() => expect(retryTranscription).toHaveBeenCalledWith('2026-12-01-0900'))
+  })
+
+  it('hides the failed transcriptions when every memo transcribed', async () => {
+    await renderScreen()
+
+    await expect
+      .element(page.getByRole('switch', { name: /transcription auto-format/i }))
+      .toBeInTheDocument()
+    await expect.element(page.getByText('Failed transcriptions')).not.toBeInTheDocument()
   })
 
   it('reflects a persisted transcription auto-format opt-out', async () => {
@@ -208,7 +239,7 @@ describe('SettingsScreen', () => {
 
     const dialog = page.getByRole('dialog', { name: /delete graph/i })
     await expect.element(dialog.getByText('/graphs/work')).toBeInTheDocument()
-    // Deleting an adopted vault trashes the user's own folder — the dialog
+    // Deleting an adopted vault trashes the user's own folder, the dialog
     // must say so in as many words.
     await expect.element(dialog.getByText(/everything inside it to Trash/)).toBeInTheDocument()
     const confirm = dialog.getByRole('button', { name: /delete graph/i })
@@ -299,7 +330,6 @@ describe('SettingsScreen', () => {
   it('toggling spell check off applies instantly and persists', async () => {
     await renderScreen()
     const toggle = page.getByRole('switch', { name: /spell check/i })
-    // On by default.
     await expect.element(toggle).toHaveAttribute('aria-checked', 'true')
 
     await toggle.click()
@@ -345,7 +375,6 @@ describe('SettingsScreen', () => {
   it('toggling the default bullet off applies instantly and persists', async () => {
     await renderScreen()
     const toggle = page.getByRole('switch', { name: /start with a bullet/i })
-    // On by default.
     await expect.element(toggle).toHaveAttribute('aria-checked', 'true')
 
     await toggle.click()
@@ -555,7 +584,7 @@ describe('SettingsScreen', () => {
   it('ignores adding a duplicate filter tag', async () => {
     stored = { allNotesFilterTags: ['book'] }
     await renderScreen()
-    // Defaults render before the disk document lands — wait for hydration
+    // Defaults render before the disk document lands, wait for hydration
     // (the stored list has no `person`) so the click edits the loaded list.
     await expectLocatorToHaveCount(page.getByText('#person'), 0)
     await expect.element(page.getByText('#book')).toBeInTheDocument()
@@ -619,7 +648,7 @@ describe('SettingsScreen', () => {
     // The control flips to the loading state (EmbeddingsSync owns the actual
     // download; the runtime here still reports `uninitialized`).
     await expect
-      .element(page.getByRole('progressbar', { name: /model download/i }))
+      .element(page.getByRole('progressbar', { name: /semantic search progress/i }))
       .toBeInTheDocument()
   })
 
@@ -631,21 +660,17 @@ describe('SettingsScreen', () => {
     })
     await renderScreen()
 
-    const bar = page.getByRole('progressbar', { name: /model download/i })
+    const bar = page.getByRole('progressbar', { name: /semantic search progress/i })
     await expect.element(bar).toHaveAttribute('aria-valuenow', '50')
-    await expect
-      .element(page.getByText('Downloading the model — 45 MB of 90 MB'))
-      .toBeInTheDocument()
+    await expect.element(page.getByText('Downloading 50%')).toBeInTheDocument()
   })
 
-  it('shows the downloaded model once ready and persists a disable', async () => {
+  it('shows the ready model and persists a disable', async () => {
     stored = { semanticSearchEnabled: true }
-    embedRuntime.setStatus({ status: 'ready', model: 'all-MiniLM-L6-v2' })
+    embedRuntime.setStatus({ status: 'ready', model: TEST_EMBED_MODEL })
     await renderScreen()
 
-    await expect
-      .element(page.getByText(/model downloaded \(all-MiniLM-L6-v2\)/i))
-      .toBeInTheDocument()
+    await expect.element(page.getByText('Ready', { exact: true })).toBeInTheDocument()
 
     await page.getByRole('button', { name: /disable/i }).click()
 
@@ -659,7 +684,7 @@ describe('SettingsScreen', () => {
     await expect
       .element(page.getByRole('button', { name: /enable semantic search/i }))
       .toBeInTheDocument()
-    // Disabling is immediate — every semantic consumer gates on the setting,
+    // Disabling is immediate, every semantic consumer gates on the setting,
     // so there is no "takes effect on the next launch" caveat to show even
     // while the runtime still reports `ready`.
     expect(page.getByText(/next launch/i).query()).toBeNull()
@@ -674,7 +699,7 @@ describe('SettingsScreen', () => {
       .element(page.getByText('Semantic search is not available on this device.'))
       .toBeInTheDocument()
     expect(page.getByRole('button', { name: /enable semantic search/i }).query()).toBeNull()
-    expect(page.getByRole('progressbar', { name: /model download/i }).query()).toBeNull()
+    expect(page.getByRole('progressbar', { name: /semantic search progress/i }).query()).toBeNull()
   })
 
   it('re-enabling after a failed load retries the download', async () => {
@@ -684,7 +709,7 @@ describe('SettingsScreen', () => {
 
     await enable.click()
 
-    // The opt-in persists AND the broken runtime gets a fresh embed_ensure —
+    // The opt-in persists AND the broken runtime gets a fresh embed_ensure ,
     // EmbeddingsSync only loads `uninitialized` runtimes, so the explicit
     // action carries the retry.
     await vi.waitFor(() => expect(embedRuntime.ensureCalls()).toBeGreaterThan(0))
@@ -707,7 +732,7 @@ describe('SettingsScreen', () => {
     await expect.element(page.getByText(/no disk space/i)).toBeInTheDocument()
     await expect.element(page.getByRole('button', { name: /try again/i })).toBeInTheDocument()
 
-    // Backing out after a failure must work too — the opt-in isn't a trap.
+    // Backing out after a failure must work too.
     await page.getByRole('button', { name: /disable/i }).click()
 
     await vi.waitFor(() => {
@@ -751,8 +776,8 @@ describe('SettingsScreen', () => {
     const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
     // App scope (command titles) and editor scope (binding descriptions) still
     // come from the global cheat-sheet, not from a duplicated settings list.
-    await expect.element(dialog.getByText('Toggle sidebar')).toBeInTheDocument()
-    await expect.element(dialog.getByText('Go to today')).toBeInTheDocument()
+    await expect.element(dialog.getByText('Toggle Sidebar')).toBeInTheDocument()
+    await expect.element(dialog.getByText('Go to Today')).toBeInTheDocument()
     await expect.element(dialog.getByText('Bold')).toBeInTheDocument()
     await expect.element(dialog.getByText('Heading 1')).toBeInTheDocument()
     await expect.element(dialog.getByText('Open the AI menu on the selection')).toBeInTheDocument()

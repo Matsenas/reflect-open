@@ -8,6 +8,7 @@
 mod calendar;
 mod capture;
 mod change;
+mod chatgpt;
 // Only TypeScript and Swift use the chrome protocol and the Swift shell types.
 #[cfg(feature = "codegen")]
 mod chrome;
@@ -41,6 +42,7 @@ pub use capture::{
     SHARED_SCREENSHOT_MAX_BYTES, TextCaptureEnvelope, TextCaptureKind, TextCaptureSource,
 };
 pub use change::{ChangeKind, FileChange};
+pub use chatgpt::{ChatGptAccount, ChatGptModel, ChatGptSignInStarted, ChatGptToken};
 #[cfg(feature = "codegen")]
 pub use chrome::*;
 pub use contacts::{ContactMatch, ContactsAuthorization};
@@ -53,22 +55,23 @@ pub use git::{
     RemoteDelta, RemoteTip, SkippedFile,
 };
 pub use graph::{
-    GraphInfo, LocalNoteRead, NoteCreateOutcome, NoteWriteOutcome, RecentGraph, VaultScanStats,
-    WindowBootstrap,
+    GraphInfo, LocalNoteRead, NoteCreateOutcome, NoteRead, NoteWriteOutcome, RecentGraph,
+    VaultScanStats, WindowBootstrap,
 };
 pub use icloud::{IcloudStatus, IcloudSweepOutcome, MobileStorageInfo, SweepScope};
 pub use import::{GraphImportProgress, GraphImportStage, GraphImportSummary};
 pub use index::{
-    ChatConversation, ChatMessageRow, EmbeddedChunk, IndexTouch, IndexedAlias, IndexedClaim,
-    IndexedEmail, IndexedLink, IndexedNote, IndexedTag, IndexedTask, LinkKind, MovedNoteAddress,
-    NoteKind, NoteMoveRequest, ReconcileScan, ScanCandidate, ScanOrphan,
+    ChatConversation, ChatMessageRow, ChunkToEmbed, EmbeddedChunk, IndexCommit, IndexTouch,
+    IndexedAlias, IndexedClaim, IndexedEmail, IndexedLink, IndexedNote, IndexedTag, IndexedTask,
+    LinkKind, MovedNoteAddress, NoteKind, NoteMoveRequest, ReconcileScan, ScanCandidate,
+    ScanOrphan,
 };
 pub use index_read::{
     Backlink, BacklinkPage, BacklinkSource, BacklinkSourceCursor, ChunkHash, ChunkHit,
-    DailyNoteRow, GraphStats, NoteFileFacts, NoteId, NoteListEntry, NotePrivacy, NoteRow,
-    PinnedNoteRow, RecentNoteRow, SearchHitRow, SearchRequest, TagFacet, TaskRow, TemplateEntry,
-    VisitedNote, WikiAliasCandidate, WikiCandidates, WikiClaimMatch, WikiKeyWinner,
-    WikiTitleCandidate, WikiWinningAlias,
+    DailyNoteRow, EmbeddableNote, GraphStats, NoteFileFacts, NoteId, NoteListEntry, NotePrivacy,
+    NoteRow, NoteTasks, PinnedNoteRow, RecentNoteRow, SearchHitRow, SearchRequest, TagFacet,
+    TaskRead, TaskRow, TemplateEntry, VisitedNote, WikiAliasCandidate, WikiCandidates,
+    WikiClaimMatch, WikiKeyWinner, WikiTitleCandidate, WikiWinningAlias,
 };
 pub use link_preview::LinkPreviewHtml;
 pub use settings::SettingsDoc;
