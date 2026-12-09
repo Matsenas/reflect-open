@@ -27,11 +27,14 @@ import { PlannerSidebar } from './planner-sidebar.tsx'
 import { ALL_TAB } from './planner-tabs.tsx'
 import { TaskEventContent } from './planner-task-content.tsx'
 import { useDefaultCalendarColor } from '../google-calendar/use-google-calendar.ts'
-import { usePlannerActions } from './use-planner-actions.ts'
+import { usePlannerActions, type TaskEventLink } from './use-planner-actions.ts'
+import { useRetimeTaskEvent } from './use-task-event-sync.ts'
+import type { GoogleCalendarEvent } from '../google-calendar/lib/google-events.ts'
 import { usePlannerDisplay } from './use-planner-display.ts'
 import { usePlannerDrag, type PlannerDrop } from './use-planner-drag.ts'
 import { usePlannerGroupDefinitions, usePlannerListOrder } from './use-planner-settings.ts'
 import { WeekGrid, type WeekGridHandle } from './week-grid.tsx'
+import { useTimeZone } from './use-time-zone.ts'
 import {
   GoogleEventDetails,
   type EventTaskBinding,
@@ -74,6 +77,7 @@ export function TaskPlannerScreen(): ReactElement {
   const newTodoRef = useRef<HTMLInputElement>(null)
   const gridRef = useRef<WeekGridHandle>(null)
   const taskColor = useDefaultCalendarColor()
+  const timeZone = useTimeZone()
   const [initialWeek] = useState(() => getUserWeekStart(today, weekStartDay))
   // The first day in view: the header names its week, and the arrows step
   // a week from it.
@@ -169,7 +173,15 @@ export function TaskPlannerScreen(): ReactElement {
     return { listed: topLevel, children: nested, counts: openCounts, total: openTotal }
   }, [clock, display.completed, display.scheduled, itemsByKey, order])
 
-  const actions = usePlannerActions(today)
+  const taskEventsRef = useRef<ReadonlyMap<string, GoogleCalendarEvent>>(new Map())
+  const retimeTaskEvent = useRetimeTaskEvent()
+  const taskEventLink = useMemo<TaskEventLink>(() => {
+    return {
+      eventFor: (key) => taskEventsRef.current.get(key),
+      retime: retimeTaskEvent,
+    }
+  }, [retimeTaskEvent])
+  const actions = usePlannerActions(today, taskEventLink)
   const openNote = useCallback(
     (item: PlannerTask, openInNewWindow: boolean) => {
       navigateNoteLink({ target: routeForPath(item.task.notePath), openInNewWindow })
@@ -401,13 +413,17 @@ export function TaskPlannerScreen(): ReactElement {
               onCreateGroup={setColor}
             />
             <WeekGrid
+              // Drawn afresh in a new time zone: every event at its new local time.
+              key={timeZone}
               ref={gridRef}
-              initialWeek={initialWeek}
+              initialWeek={firstVisibleDay}
               onFirstVisibleDayChange={setFirstVisibleDay}
               firstVisibleDay={firstVisibleDay}
               today={today}
               itemsByDate={itemsByDate}
               tasksLoaded={open !== undefined && completed !== undefined}
+              forgetTime={actions.forgetTime}
+              taskEventsRef={taskEventsRef}
               preview={drag.preview}
               registerColumn={drag.registerColumn}
               onOpen={openNote}

@@ -97,7 +97,7 @@ function isSameSchedule(left: TaskSchedule | null, right: TaskSchedule | null): 
  * How far into the calendar from its left edge (the hours gutter and a bit)
  * and its right edge holding a drag turns to the previous or next week.
  */
-const PAGE_EDGE = { left: 68, right: 28 }
+const PAGE_EDGE = { left: 104, right: 28 }
 /** How long a drag rests at an edge before each turn of the week. */
 const PAGE_DWELL_MS = 750
 

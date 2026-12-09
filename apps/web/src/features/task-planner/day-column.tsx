@@ -3,14 +3,14 @@ import { useDroppable } from '@dnd-kit/core'
 import { useDayEvents } from '@/lib/use-calendar.ts'
 import { cn } from '@/lib/utils.ts'
 import { GoogleEventBlock } from '../google-calendar/google-event-block.tsx'
-import { GuestChangeDialog } from '../google-calendar/guest-change-dialog.tsx'
+import { asksBeforeChange, EventChangeConfirm } from '../google-calendar/event-change-confirm.tsx'
 import {
   timeOnDay,
   type GoogleCalendarEvent,
   type TimeSpan,
 } from '../google-calendar/lib/google-events.ts'
 import { NewGoogleEventDraft } from '../google-calendar/new-google-event-draft.tsx'
-import { useGoogleEventActions } from '../google-calendar/use-google-event-actions.ts'
+import { spanTimes, useGoogleEventActions } from '../google-calendar/use-google-event-actions.ts'
 import { CalendarEventBlock } from './calendar-event-block.tsx'
 import { CalendarTaskBlock } from './calendar-task-block.tsx'
 import type { DropTarget } from './lib/planner-dnd.ts'
@@ -180,7 +180,7 @@ export function DayColumn({
               start: timeOnDay(targetDate, time.start),
               end: timeOnDay(targetDate, time.end),
             }
-            if (block.event.hasGuests) {
+            if (asksBeforeChange(block.event)) {
               setPendingMove({ event: block.event, span })
             } else {
               googleActions.move(block.event, span)
@@ -203,11 +203,11 @@ export function DayColumn({
         />
       ))}
       {pendingMove === null ? null : (
-        <GuestChangeDialog
-          title={pendingMove.event.title}
+        <EventChangeConfirm
+          event={pendingMove.event}
           onCancel={() => setPendingMove(null)}
-          onConfirm={(notify) => {
-            googleActions.move(pendingMove.event, pendingMove.span, notify)
+          onConfirm={(scope, notify) => {
+            googleActions.reschedule(pendingMove.event, spanTimes(pendingMove.span), scope, notify)
             setPendingMove(null)
           }}
         />

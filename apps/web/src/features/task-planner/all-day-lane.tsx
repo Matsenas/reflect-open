@@ -2,9 +2,10 @@ import { useMemo, useState, type CSSProperties, type PointerEvent, type ReactEle
 import { useDraggable, useDroppable } from '@dnd-kit/core'
 import { addDaysToIsoDate } from '@reflect/utils'
 import { cn } from '@/lib/utils.ts'
-import { GuestChangeDialog } from '../google-calendar/guest-change-dialog.tsx'
+import { asksBeforeChange, EventChangeConfirm } from '../google-calendar/event-change-confirm.tsx'
+import type { EditScope } from '../google-calendar/lib/google-event-edit.ts'
 import type { GoogleCalendarEvent } from '../google-calendar/lib/google-events.ts'
-import { useGoogleEventActions } from '../google-calendar/use-google-event-actions.ts'
+import { allDayTimes, useGoogleEventActions } from '../google-calendar/use-google-event-actions.ts'
 import { daysBetween, layoutAllDay, localIsoDate, type DaySpan } from './lib/all-day-layout.ts'
 import { dragId, type DropTarget } from './lib/planner-dnd.ts'
 import type { PlannerTask } from './lib/planner-task.ts'
@@ -144,8 +145,8 @@ function EventBar({ event, span, lane, days, dayWidth }: EventBarProps): ReactEl
     const left = lane?.getBoundingClientRect().left ?? 0
     return Math.min(Math.max(Math.floor((pointer.clientX - left) / dayWidth), 0), days.length - 1)
   }
-  const commit = (start: string, end: string, notify: boolean): void => {
-    actions.setAllDayDates(event, start, end, notify)
+  const commit = (start: string, end: string, scope: EditScope, notify: boolean): void => {
+    actions.reschedule(event, allDayTimes(start, end), scope, notify)
   }
   const finish = (): void => {
     const result = resizing
@@ -161,10 +162,10 @@ function EventBar({ event, span, lane, days, dayWidth }: EventBarProps): ReactEl
         : localIsoDate(event.startsAt)
     const end =
       result.edge === 'end' ? addDaysToIsoDate(first, result.span.end) : localIsoDate(event.endsAt)
-    if (event.hasGuests) {
+    if (asksBeforeChange(event)) {
       setPending({ start, end })
     } else {
-      commit(start, end, false)
+      commit(start, end, 'this', false)
     }
   }
   const handle = (edge: 'start' | 'end'): ReactElement => (
@@ -222,7 +223,7 @@ function EventBar({ event, span, lane, days, dayWidth }: EventBarProps): ReactEl
       >
         <span
           className={cn(
-            'sticky left-[60px] inline-block max-w-full truncate align-top',
+            'sticky left-[96px] inline-block max-w-full truncate align-top',
             event.done && 'line-through opacity-60',
           )}
         >
@@ -232,11 +233,11 @@ function EventBar({ event, span, lane, days, dayWidth }: EventBarProps): ReactEl
         {resizable ? handle('end') : null}
       </div>
       {pending === null ? null : (
-        <GuestChangeDialog
-          title={event.title}
+        <EventChangeConfirm
+          event={event}
           onCancel={() => setPending(null)}
-          onConfirm={(notify) => {
-            commit(pending.start, pending.end, notify)
+          onConfirm={(scope, notify) => {
+            commit(pending.start, pending.end, scope, notify)
             setPending(null)
           }}
         />

@@ -12,7 +12,9 @@ import { plainTaskTitle, type PlannerTask } from './planner-task.ts'
 import type { TimeRange } from './task-schedule.ts'
 
 /**
- * What a task on the calendar should look like as a Google event.
+ * What a task on the calendar should look like as a Google event. Its
+ * time is the event's to keep; one written in the note is a request to move
+ * the event there, after which the note drops it.
  */
 export interface TaskEventTarget {
   readonly key: string
@@ -44,6 +46,11 @@ export interface TaskEventSync {
   readonly pairs: ReadonlyMap<string, GoogleCalendarEvent>
   /** The calls that bring the events in line with the tasks. */
   readonly operations: readonly EventOperation[]
+  /**
+   * Tasks with a time still written in their note whose event already holds
+   * it: the note can let go of the time.
+   */
+  readonly settled: readonly string[]
 }
 
 export interface TaskEventSyncOptions {
@@ -56,45 +63,69 @@ export interface TaskEventSyncOptions {
   readonly allowDeletes: boolean
 }
 
-function startsAt(target: TaskEventTarget): number {
-  return timeOnDay(target.date, target.time?.start ?? 0)
-}
-
 function isOnDay(event: GoogleCalendarEvent, date: string): boolean {
   return localIsoDate(event.startsAt) === date
 }
 
+function minutesOfDay(epochMs: number): number {
+  const time = new Date(epochMs)
+  return time.getHours() * 60 + time.getMinutes()
+}
+
+/**
+ * The time of day an event gives its task: null for an all-day event, else
+ * from its start, for as long as it lasts, within the day.
+ */
+export function eventTimeOfDay(event: GoogleCalendarEvent): TimeRange | null {
+  if (event.allDay) {
+    return null
+  }
+  const start = minutesOfDay(event.startsAt)
+  const length = Math.round((event.endsAt - event.startsAt) / 60_000)
+  return { start, end: Math.min(start + Math.max(length, 15), 24 * 60) }
+}
+
+/**
+ * Whether the event sits where the task says. A task with no time written
+ * leaves the time to its event, so only the day counts.
+ */
 function timesMatch(event: GoogleCalendarEvent, target: TaskEventTarget): boolean {
   if (target.time === null) {
-    return (
-      event.allDay &&
-      isOnDay(event, target.date) &&
-      localIsoDate(event.endsAt) === addDaysToIsoDate(target.date, 1)
-    )
+    return isOnDay(event, target.date)
   }
   return (
     !event.allDay &&
-    event.startsAt === startsAt(target) &&
+    event.startsAt === timeOnDay(target.date, target.time.start) &&
     event.endsAt === timeOnDay(target.date, target.time.end)
   )
 }
 
-function timesBody(target: TaskEventTarget, clear: boolean): Record<string, unknown> {
-  if (target.time === null) {
-    const extra = clear ? { dateTime: null } : {}
+/**
+ * The start and end Google needs for an event on `date` at `time`, all-day
+ * when `time` is null. `clear` drops the other kind, for an update.
+ */
+export function taskEventTimes(
+  date: string,
+  time: TimeRange | null,
+  clear: boolean,
+): Record<string, unknown> {
+  if (time === null) {
+    const extra = clear ? { dateTime: null, timeZone: null } : {}
     return {
-      start: { date: target.date, ...extra },
-      end: { date: addDaysToIsoDate(target.date, 1), ...extra },
+      start: { date, ...extra },
+      end: { date: addDaysToIsoDate(date, 1), ...extra },
     }
   }
   const extra = clear ? { date: null } : {}
   return {
-    start: { dateTime: new Date(startsAt(target)).toISOString(), ...extra },
-    end: {
-      dateTime: new Date(timeOnDay(target.date, target.time.end)).toISOString(),
-      ...extra,
-    },
+    start: { dateTime: new Date(timeOnDay(date, time.start)).toISOString(), ...extra },
+    end: { dateTime: new Date(timeOnDay(date, time.end)).toISOString(), ...extra },
   }
+}
+
+/** Where the event should go: the task's time, else its own on the task's day. */
+function wantedTimes(event: GoogleCalendarEvent, target: TaskEventTarget): Record<string, unknown> {
+  return taskEventTimes(target.date, target.time ?? eventTimeOfDay(event), true)
 }
 
 function privateProperties(target: TaskEventTarget): Record<string, string> {
@@ -117,7 +148,7 @@ function patchBody(
     body['summary'] = target.title
   }
   if (!timesMatch(event, target)) {
-    Object.assign(body, timesBody(target, true))
+    Object.assign(body, wantedTimes(event, target))
   }
   if (event.done !== target.done || event.taskNote !== target.note) {
     body['extendedProperties'] = { private: privateProperties(target) }
@@ -193,7 +224,7 @@ export function planTaskEventSync(
       calendarId: options.calendarId,
       body: {
         summary: target.title,
-        ...timesBody(target, false),
+        ...taskEventTimes(target.date, target.time, false),
         // A day's to-do does not make the user look busy; a timed one does.
         transparency: target.time === null ? 'transparent' : 'opaque',
         extendedProperties: { private: privateProperties(target) },
@@ -212,5 +243,8 @@ export function planTaskEventSync(
       })
     }
   }
-  return { pairs, operations }
+  const settled = matched
+    .filter(([target, event]) => target.time !== null && timesMatch(event, target))
+    .map(([target]) => target.key)
+  return { pairs, operations, settled }
 }

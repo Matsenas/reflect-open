@@ -28,6 +28,7 @@ import {
 } from './lib/google-events.ts'
 import {
   eventDetailsSchema,
+  isoDateOf,
   type EventOperation,
   type GoogleEventDetails,
 } from './lib/google-event-edit.ts'
@@ -167,7 +168,9 @@ export type CalendarVisibility = Readonly<Record<string, boolean>>
  */
 export interface NewGoogleEvent {
   readonly title: string
+  /** For an all-day event, from the first day's midnight to the midnight after the last. */
   readonly span: TimeSpan
+  readonly allDay?: boolean
 }
 
 /**
@@ -517,7 +520,15 @@ class GoogleCalendarServiceImpl implements GoogleCalendarService {
       'POST',
       `${GOOGLE_CALENDAR_API}/calendars/primary/events?fields=${EVENT_ITEM_FIELDS}`,
       token,
-      { summary: event.title, ...eventTimesBody(event.span) },
+      {
+        summary: event.title,
+        ...(event.allDay === true
+          ? {
+              start: { date: isoDateOf(new Date(event.span.start)) },
+              end: { date: isoDateOf(new Date(event.span.end)) },
+            }
+          : eventTimesBody(event.span)),
+      },
       eventSchema,
     )
     const mapped = toGoogleCalendarEvent(created, {

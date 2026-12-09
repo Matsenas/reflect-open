@@ -20,7 +20,8 @@ import {
 } from './lib/task-children.ts'
 import { setTaskGroupTag } from './lib/task-group.ts'
 import { nextOccurrence } from './lib/task-meta.ts'
-import { MINUTES_PER_DAY } from './lib/task-schedule.ts'
+import { MINUTES_PER_DAY, type TimeRange } from './lib/task-schedule.ts'
+import type { GoogleCalendarEvent } from '../google-calendar/lib/google-events.ts'
 import { SNAP_MINUTES } from './lib/week-layout.ts'
 
 /**
@@ -38,6 +39,8 @@ export interface PlannerActions {
    * `title` renames the task in the same write.
    */
   readonly place: (item: PlannerTask, placement: TaskPlacement, title?: string) => void
+  /** Drop the time written in the task, once its event holds it. */
+  readonly forgetTime: (item: PlannerTask) => void
   /**
    * Check or uncheck a task. Checking a repeating task adds its next occurrence.
    */
@@ -110,7 +113,16 @@ function lineOf(item: PlannerTask): TaskLine {
   return { markdown: item.task.markdown, checked: item.task.checked, occurrence: item.occurrence }
 }
 
-export function usePlannerActions(today: string): PlannerActions {
+/**
+ * The Google events Reflect keeps for tasks, as the actions need them.
+ */
+export interface TaskEventLink {
+  readonly eventFor: (key: string) => GoogleCalendarEvent | undefined
+  /** Move a task's event to `time` on `date`, all-day when null. */
+  readonly retime: (event: GoogleCalendarEvent, date: string, time: TimeRange | null) => void
+}
+
+export function usePlannerActions(today: string, taskEvents?: TaskEventLink): PlannerActions {
   const {
     tasks: taskService,
     noteDocuments,
@@ -176,7 +188,7 @@ export function usePlannerActions(today: string): PlannerActions {
       await editNote(added.notePath, (source) => insertChildLines(source, markdown, children))
       await editSource(item, (source) => removeTaskBlock(source, lineOf(item)))
     }
-    const place = (item: PlannerTask, placement: TaskPlacement, title?: string): void => {
+    const placeInNote = (item: PlannerTask, placement: TaskPlacement, title?: string): void => {
       // The new text is built from the renamed task; the write still finds
       // the task by its old text.
       const base =
@@ -199,12 +211,30 @@ export function usePlannerActions(today: string): PlannerActions {
       }
       run('Moving task', () => moveToNote(item, todaysDailyTarget(schedule.date), markdown))
     }
+    // A task with an event keeps its time there, fixed to the moment it was
+    // planned for; the note only says the day.
+    const place = (item: PlannerTask, placement: TaskPlacement, title?: string): void => {
+      const schedule = placement.schedule
+      const event =
+        schedule === undefined || schedule === null ? undefined : taskEvents?.eventFor(item.key)
+      if (event === undefined || schedule === undefined || schedule === null) {
+        placeInNote(item, placement, title)
+        return
+      }
+      taskEvents?.retime(event, schedule.date, schedule.time)
+      placeInNote(item, { ...placement, schedule: { date: schedule.date, time: null } }, title)
+    }
     const copyAfter = (item: PlannerTask, markdown: string): Promise<void> => {
       return write(commands.continueAfter(item.task), markdown)
     }
 
     return {
       place,
+      forgetTime: (item) => {
+        if (item.schedule !== null) {
+          placeInNote(item, { schedule: { date: item.schedule.date, time: null } })
+        }
+      },
       unschedule: (item, groupTag) => {
         const placement = { schedule: null, ...(groupTag === undefined ? {} : { groupTag }) }
         if (item.task.dailyDate === null) {
@@ -297,6 +327,7 @@ export function usePlannerActions(today: string): PlannerActions {
     noteDocuments,
     noteLinkResolver,
     operations,
+    taskEvents,
     taskService,
     today,
   ])

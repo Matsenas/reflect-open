@@ -3,8 +3,15 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { errorMessage } from '@reflect/core'
 import { toast } from '@/components/ui/toast.tsx'
 import type { GoogleCalendarService } from './google-calendar-service.ts'
-import type { EventOperation } from './lib/google-event-edit.ts'
-import type { GoogleCalendarEvent, TimeSpan } from './lib/google-events.ts'
+import {
+  draftFromDetails,
+  planSave,
+  type EditScope,
+  type EventDraft,
+  type EventOperation,
+} from './lib/google-event-edit.ts'
+import { addDaysToIsoDate } from '@reflect/utils'
+import { timeOnDay, type GoogleCalendarEvent, type TimeSpan } from './lib/google-events.ts'
 import {
   GOOGLE_EVENTS_QUERY_KEY,
   useGoogleCalendarService,
@@ -32,9 +39,20 @@ export interface GoogleEventActions {
     notify: boolean,
   ) => void
   /**
+   * Give the event new times, and for a repeating one the occurrences
+   * `scope` names (`this` for one that does not repeat). An all-day
+   * `endDate` is its last day.
+   */
+  readonly reschedule: (
+    event: GoogleCalendarEvent,
+    times: EventTimes,
+    scope: EditScope,
+    notify: boolean,
+  ) => void
+  /**
    * Create a timed event on the primary calendar.
    */
-  readonly create: (title: string, span: TimeSpan) => void
+  readonly create: (title: string, span: TimeSpan, allDay?: boolean) => void
   /**
    * Delete an event. The grid drops it at once; a refusal from Google puts it
    * back and says why.
@@ -54,6 +72,45 @@ export interface GoogleEventActions {
 }
 
 /** The details panel's queries, refreshed after every write. */
+/** An event's times as the details panel edits them. */
+export type EventTimes = Pick<
+  EventDraft,
+  'allDay' | 'startDate' | 'startMinutes' | 'endDate' | 'endMinutes'
+>
+
+function minutesOfDay(epochMs: number): number {
+  const date = new Date(epochMs)
+  return date.getHours() * 60 + date.getMinutes()
+}
+
+function isoDate(epochMs: number): string {
+  const date = new Date(epochMs)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/** The times of a timed event at `span`. */
+export function spanTimes(span: TimeSpan): EventTimes {
+  return {
+    allDay: false,
+    startDate: isoDate(span.start),
+    startMinutes: minutesOfDay(span.start),
+    endDate: isoDate(span.end),
+    endMinutes: minutesOfDay(span.end),
+  }
+}
+
+/** The times of an all-day event from `startDate` up to, not including, `endDate`. */
+export function allDayTimes(startDate: string, endDate: string): EventTimes {
+  return {
+    allDay: true,
+    startDate,
+    startMinutes: 0,
+    endDate: addDaysToIsoDate(endDate, -1),
+    endMinutes: 0,
+  }
+}
+
 export const GOOGLE_EVENT_DETAILS_QUERY_KEY = ['google-calendar', 'event-details'] as const
 
 type CachedEvents = readonly GoogleCalendarEvent[] | undefined
@@ -91,7 +148,7 @@ function createActions(
   service: GoogleCalendarService,
   queryClient: QueryClient,
 ): Omit<GoogleEventActions, 'canWrite'> {
-  return {
+  const actions: Omit<GoogleEventActions, 'canWrite'> = {
     move: (event, span, notify = false) => {
       editCachedEvents(queryClient, (events) => {
         return events.map((cached) => {
@@ -124,7 +181,41 @@ function createActions(
         return service.applyEventOperations(event.account, [operation])
       })
     },
-    create: (title, span) => {
+    reschedule: (event, times, scope, notify) => {
+      if (event.seriesId === null) {
+        if (times.allDay) {
+          actions.setAllDayDates(event, times.startDate, addDaysToIsoDate(times.endDate, 1), notify)
+        } else {
+          actions.move(
+            event,
+            {
+              start: timeOnDay(times.startDate, times.startMinutes),
+              end: timeOnDay(times.endDate, times.endMinutes),
+            },
+            notify,
+          )
+        }
+        return
+      }
+      if (scope === 'this') {
+        const startsAt = timeOnDay(times.startDate, times.allDay ? 0 : times.startMinutes)
+        const endsAt = times.allDay
+          ? timeOnDay(addDaysToIsoDate(times.endDate, 1), 0)
+          : timeOnDay(times.endDate, times.endMinutes)
+        editCachedEvents(queryClient, (events) => {
+          return events.map((cached) => {
+            return cached.id === event.id ? { ...cached, startsAt, endsAt } : cached
+          })
+        })
+      }
+      void runWrite(queryClient, 'Couldn’t move the event', async () => {
+        const details = await service.getEventDetails(event)
+        const original = draftFromDetails(details)
+        const operations = planSave(details, original, { ...original, ...times }, scope, notify)
+        await service.applyEventOperations(event.account, operations)
+      })
+    },
+    create: (title, span, allDay = false) => {
       const placeholder: GoogleCalendarEvent = {
         id: `pending:${title}:${span.start}`,
         calendarId: 'primary',
@@ -132,7 +223,7 @@ function createActions(
         title,
         startsAt: span.start,
         endsAt: span.end,
-        allDay: false,
+        allDay,
         color: null,
         // Not movable until Google has given it an id.
         editable: false,
@@ -145,7 +236,7 @@ function createActions(
       }
       editCachedEvents(queryClient, (events) => [...events, placeholder])
       void runWrite(queryClient, 'Couldn’t create the event', () => {
-        return service.createEvent({ title, span })
+        return service.createEvent({ title, span, allDay })
       })
     },
     remove: (event) => {
@@ -161,6 +252,7 @@ function createActions(
       })
     },
   }
+  return actions
 }
 
 /**

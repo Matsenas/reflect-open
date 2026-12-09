@@ -7,6 +7,7 @@ import {
   useState,
   type ReactElement,
   type Ref,
+  type RefObject,
 } from 'react'
 import { addDaysToIsoDate, formatDate } from '@reflect/utils'
 import { useCalendarChangeInvalidation } from '@/lib/use-calendar.ts'
@@ -18,9 +19,15 @@ import { AllDayLane } from './all-day-lane.tsx'
 import { DayColumn } from './day-column.tsx'
 import type { PlannerTask } from './lib/planner-task.ts'
 import type { TaskSchedule, TimeRange } from './lib/task-schedule.ts'
-import { formatMinutes, HOUR_HEIGHT, minutesToOffset } from './lib/week-layout.ts'
+import { HOUR_HEIGHT, minutesToOffset } from './lib/week-layout.ts'
+import { timeOnDay, type GoogleCalendarEvent } from '../google-calendar/lib/google-events.ts'
+import { eventTimeOfDay } from './lib/task-event-sync.ts'
 import { useNowMinutes } from './use-now-minutes.ts'
 import { useTaskEventSync } from './use-task-event-sync.ts'
+import { useDragToCreate } from './use-drag-to-create.ts'
+import { AllDayEventOverlay, TimedEventOverlay } from './new-event-overlay.tsx'
+import { useGoogleEventActions } from '../google-calendar/use-google-event-actions.ts'
+import { AXIS_ZONES, zoneTimeLabel } from './lib/axis-zones.ts'
 
 /**
  * What the planner can ask of the calendar.
@@ -61,6 +68,10 @@ interface WeekGridProps {
   itemsByDate: ReadonlyMap<string, readonly PlannerTask[]>
   /** Whether every note's tasks have been read. */
   tasksLoaded: boolean
+  /** Drop the time written in a task whose event now holds it. */
+  forgetTime: (item: PlannerTask) => void
+  /** Where the grid leaves the event behind each task, for the actions. */
+  taskEventsRef: RefObject<ReadonlyMap<string, GoogleCalendarEvent>>
   /**
    * Where the task being dragged would land, while it is over the calendar.
    */
@@ -86,7 +97,8 @@ type PendingScroll =
   | { readonly kind: 'shift'; readonly days: number }
   | { readonly kind: 'day'; readonly date: string; readonly smooth: boolean }
 
-const GUTTER_WIDTH = 52
+/** The hour axis: one column of labels per zone in {@link AXIS_ZONES}. */
+const GUTTER_WIDTH = 88
 /** Weeks kept loaded on each side of the one in view. */
 const PRELOAD_WEEKS = 1
 /** How close to an end, in days, scrolling adds another week there. */
@@ -118,6 +130,8 @@ export function WeekGrid({
   today,
   itemsByDate,
   tasksLoaded,
+  forgetTime,
+  taskEventsRef,
   preview,
   registerColumn,
   onOpen,
@@ -133,21 +147,45 @@ export function WeekGrid({
   }, [range])
   const google = useGoogleEvents(days)
   const taskColor = useDefaultCalendarColor()
-  const taskEvents = useTaskEventSync(days, itemsByDate, tasksLoaded)
+  const taskEvents = useTaskEventSync(days, itemsByDate, tasksLoaded, forgetTime)
+  useEffect(() => {
+    taskEventsRef.current = taskEvents
+  }, [taskEvents, taskEventsRef])
+  // A task's time is its event's: shown at the event's local time.
+  const shownItemsByDate = useMemo(() => {
+    if (taskEvents.size === 0) {
+      return itemsByDate
+    }
+    return new Map(
+      [...itemsByDate].map(([date, items]) => {
+        return [
+          date,
+          items.map((item) => {
+            const event = taskEvents.get(item.key)
+            if (event === undefined || item.schedule === null || item.schedule.time !== null) {
+              return item
+            }
+            const time = eventTimeOfDay(event)
+            return time === null ? item : { ...item, schedule: { ...item.schedule, time } }
+          }),
+        ]
+      }),
+    )
+  }, [itemsByDate, taskEvents])
   // Reflect's own events for tasks are drawn as the tasks themselves.
   const shownEvents = useMemo(() => {
     return google.events.filter((event) => event.taskNote === null)
   }, [google.events])
   const allDayTasks = useMemo(() => {
     const byDate = new Map<string, readonly PlannerTask[]>()
-    for (const [date, items] of itemsByDate) {
+    for (const [date, items] of shownItemsByDate) {
       byDate.set(
         date,
         items.filter((item) => item.schedule?.time === null),
       )
     }
     return byDate
-  }, [itemsByDate])
+  }, [shownItemsByDate])
   const nowMinutes = useNowMinutes()
   const scrollerRef = useRef<HTMLDivElement>(null)
   const firstNowRef = useRef(nowMinutes)
@@ -247,6 +285,11 @@ export function WeekGrid({
     }
   })
 
+  const googleActions = useGoogleEventActions()
+  const create = useDragToCreate(days.length, dayWidth, GUTTER_WIDTH, googleActions.canWrite)
+  const newShape = create.drawing ?? create.draft
+  const newTimed = newShape?.kind === 'timed' ? newShape : null
+  const newAllDay = newShape?.kind === 'allDay' ? newShape : null
   const columns = {
     gridTemplateColumns: `${GUTTER_WIDTH}px repeat(${days.length}, ${dayWidth}px)`,
   }
@@ -287,10 +330,47 @@ export function WeekGrid({
               ))}
             </div>
             <div className="grid" style={columns}>
-              <div className="sticky left-0 z-10 bg-surface pr-1.5 pt-1.5 text-right text-2xs text-text-muted">
-                All day
+              <div className="sticky left-0 z-10 flex flex-col justify-between bg-surface pt-1.5 text-2xs text-text-muted">
+                <span className="pr-1.5 text-right">All day</span>
+                <div className="flex pb-1">
+                  {AXIS_ZONES.map((zone) => (
+                    <span
+                      key={zone.code}
+                      title={zone.name}
+                      className="flex flex-1 flex-col items-center leading-tight"
+                    >
+                      <span aria-hidden className="text-sm leading-none">
+                        {zone.flag}
+                      </span>
+                      <span className="font-medium">{zone.code}</span>
+                    </span>
+                  ))}
+                </div>
               </div>
-              <div style={{ gridColumn: '2 / -1' }}>
+              <div className="relative" style={{ gridColumn: '2 / -1' }}>
+                {newAllDay === null ? null : (
+                  <AllDayEventOverlay
+                    left={newAllDay.first * dayWidth}
+                    width={(newAllDay.last - newAllDay.first + 1) * dayWidth}
+                    editing={create.draft?.kind === 'allDay'}
+                    onCancel={create.clearDraft}
+                    onSubmit={(title) => {
+                      const first = days[newAllDay.first]
+                      const last = days[newAllDay.last]
+                      if (first !== undefined && last !== undefined) {
+                        googleActions.create(
+                          title,
+                          {
+                            start: timeOnDay(first, 0),
+                            end: timeOnDay(addDaysToIsoDate(last, 1), 0),
+                          },
+                          true,
+                        )
+                      }
+                      create.clearDraft()
+                    }}
+                  />
+                )}
                 <AllDayLane
                   days={days}
                   dayWidth={dayWidth}
@@ -305,7 +385,27 @@ export function WeekGrid({
               </div>
             </div>
           </div>
-          <div className="grid" style={columns}>
+          <div className="relative grid" style={columns} {...create.handlers}>
+            {newTimed === null ? null : (
+              <TimedEventOverlay
+                left={GUTTER_WIDTH + newTimed.day * dayWidth}
+                width={dayWidth}
+                time={newTimed.time}
+                timeFormat={timeFormat}
+                editing={create.draft?.kind === 'timed'}
+                onCancel={create.clearDraft}
+                onSubmit={(title) => {
+                  const date = days[newTimed.day]
+                  if (date !== undefined) {
+                    googleActions.create(title, {
+                      start: timeOnDay(date, newTimed.time.start),
+                      end: timeOnDay(date, newTimed.time.end),
+                    })
+                  }
+                  create.clearDraft()
+                }}
+              />
+            )}
             <div
               aria-hidden
               className="sticky left-0 z-[35] bg-surface"
@@ -315,9 +415,17 @@ export function WeekGrid({
                 <div
                   key={hour}
                   style={{ top: hour * HOUR_HEIGHT }}
-                  className="absolute right-1.5 -translate-y-1/2 text-2xs tabular-nums text-text-muted"
+                  className="absolute inset-x-0 flex -translate-y-1/2 text-2xs tabular-nums text-text-muted"
                 >
-                  {formatMinutes(hour * 60, timeFormat)}
+                  {AXIS_ZONES.map((zone) => (
+                    <span key={zone.code} className="flex-1 text-center">
+                      {zoneTimeLabel(
+                        timeOnDay(firstVisibleDay, hour * 60),
+                        zone.timeZone,
+                        timeFormat,
+                      )}
+                    </span>
+                  ))}
                 </div>
               ))}
             </div>
@@ -326,7 +434,7 @@ export function WeekGrid({
                 key={date}
                 date={date}
                 nowMinutes={date === today ? nowMinutes : null}
-                items={(itemsByDate.get(date) ?? NO_ITEMS).filter(
+                items={(shownItemsByDate.get(date) ?? NO_ITEMS).filter(
                   (item) => item.schedule?.time !== null,
                 )}
                 googleEvents={shownEvents}

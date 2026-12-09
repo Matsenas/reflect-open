@@ -42,6 +42,25 @@ describe('planTaskEventSync', () => {
     const sync = planTaskEventSync([target()], [event()], OPTIONS)
     expect(sync.operations).toEqual([])
     expect(sync.pairs.get('task-1')?.eventId).toBe('e1')
+    // The note's time is now the event's to keep.
+    expect(sync.settled).toEqual(['task-1'])
+  })
+
+  it('keeps the event’s time for a task without one, moving it with the day', () => {
+    expect(planTaskEventSync([target({ time: null })], [event()], OPTIONS).operations).toEqual([])
+    const moved = planTaskEventSync(
+      [target({ time: null, date: '2026-12-10' })],
+      [event()],
+      OPTIONS,
+    )
+    expect(moved.operations[0]).toMatchObject({
+      kind: 'patch',
+      body: {
+        start: { dateTime: new Date(timeOnDay('2026-12-10', 600)).toISOString(), date: null },
+        end: { dateTime: new Date(timeOnDay('2026-12-10', 660)).toISOString(), date: null },
+      },
+    })
+    expect(moved.settled).toEqual([])
   })
 
   it('creates an event for a new task, all-day ones as free time', () => {
@@ -77,8 +96,8 @@ describe('planTaskEventSync', () => {
       kind: 'patch',
       eventId: 'e1',
       body: {
-        start: { date: '2026-12-11', dateTime: null },
-        end: { date: '2026-12-12', dateTime: null },
+        start: { dateTime: new Date(timeOnDay('2026-12-11', 600)).toISOString() },
+        end: { dateTime: new Date(timeOnDay('2026-12-11', 660)).toISOString() },
         extendedProperties: { private: { reflectNote: 'daily/2026-12-11.md' } },
       },
     })
