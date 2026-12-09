@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createNodeTestDatabaseService, seedNotes, type TestNote } from '../testing/database.ts'
+import { createTestDatabaseService, seedNotes, type TestNote } from '../testing/database.ts'
 import { createIndexQueryService } from '../indexing/index-query-service.ts'
 import { createNotePathService } from '../indexing/note-path-service.ts'
 import { createTestNoteMoveService, createTestNoteSession } from '../testing/documents.ts'
@@ -10,10 +10,11 @@ import { createTestProgressPort } from '../testing/ports.ts'
 import { createOpenDocumentsService } from './open-documents-service.ts'
 import { createTestGraphSessionService } from '../testing/graph-session.ts'
 import { createTemplateService, type TemplateInsertTarget } from './template-service.ts'
+import { returnNull } from '@ocavue/utils'
 
 function setup(options?: { files?: Record<string, string>; indexed?: readonly TestNote[] }) {
   const noteFile = createTestNoteFileService({ files: options?.files ?? {} })
-  const database = createNodeTestDatabaseService()
+  const database = createTestDatabaseService()
   seedNotes(
     database,
     options?.indexed ??
@@ -92,7 +93,7 @@ describe('insertTemplate', () => {
     await templates.insertTemplate('templates/journal.md', editor)
     expect(editor.inserted).toEqual(['# Journal\n\nMood:\n'])
     expect(editor.focused).toBe(1)
-    expect(progress.getAll()).toEqual([])
+    expect(progress.get()).toEqual([])
   })
 
   it('fails loud when there is no editor to insert into', async () => {
@@ -121,7 +122,7 @@ describe('slashItems', () => {
 
   it('lists every template A→Z under the shared "template" keyword', async () => {
     const { templates } = setup({ files })
-    const items = await templates.slashItems(() => null)
+    const items = await templates.slashItems(returnNull)
     expect(items.map(({ id, label, keywords }) => ({ id, label, keywords }))).toEqual([
       // The shared "template" keyword is the v1 `/template` affordance.
       { id: 'templates/journal.md', label: 'Journal', keywords: ['template'] },

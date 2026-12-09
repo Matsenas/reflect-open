@@ -1,7 +1,6 @@
 import type { CoreServices, GraphRole } from '@reflect/core'
-import type { TestActivityPort, TestPlatformService } from '@reflect/core/testing'
+import type { TestActivityPort } from '@reflect/core/testing'
 import type { OperationsService } from '../app/operations-service.ts'
-import { createPlatformService, type PlatformService } from '../app/platform-service.ts'
 import { createThemeService } from '../settings/theme-service.ts'
 import { createTestDialogService, type TestDialogService } from './dialog.ts'
 import {
@@ -14,20 +13,34 @@ import { createTestClipboardService, type TestClipboardService } from './clipboa
 import { createTestNativeMenuHost } from './commands.ts'
 import { createTestOpenerService, type TestOpenerService } from './opener.ts'
 import { createLinkNavigationService } from '../navigation/link-navigation-service.ts'
+import { createNoteVisitService } from '../navigation/note-visit-service.ts'
 import { createTestNavigationService, type TestNavigationService } from './navigation.ts'
 import { createTestLifecycleService, type TestLifecycleService } from './lifecycle.ts'
 import { createTestOperationsService } from './operations.ts'
 import { createTestUpdaterAdapter } from './update.ts'
+import {
+  createTestSystemPreferencesService,
+  type TestSystemPreferencesService,
+} from './system-preferences.ts'
+import { noop } from '@ocavue/utils'
 
 /**
  * {@link AppServices} where each service with a test double is that double.
  */
 export type TestAppServices = Omit<
   AppServices,
-  'navigation' | 'clipboard' | 'opener' | 'lifecycle' | 'window' | 'dialog' | 'mobileOnboarding'
+  | 'navigation'
+  | 'clipboard'
+  | 'opener'
+  | 'lifecycle'
+  | 'window'
+  | 'dialog'
+  | 'mobileOnboarding'
+  | 'systemPreferences'
 > & {
   readonly window: TestWindowService
   readonly dialog: TestDialogService
+  readonly systemPreferences: TestSystemPreferencesService
   readonly mobileOnboarding: TestMobileOnboardingService
   readonly clipboard: TestClipboardService
   readonly opener: TestOpenerService
@@ -47,25 +60,17 @@ export function createTestAppHost(overrides: Partial<AppHost> = {}): AppHost {
     lifecycle: createTestLifecycleService(),
     operations: createTestOperationsService(),
     clipboard: createTestClipboardService(),
-    opener: { openUrl: () => {}, revealItemInDir: () => {} },
+    opener: { openUrl: noop, revealItemInDir: noop },
     ...overrides,
   }
 }
 
 /**
- * Whether `platform` already answers the webview signals, as the core test platform does.
- */
-function isTestPlatform(platform: CoreServices['platform']): platform is TestPlatformService {
-  return 'colorScheme' in platform
-}
-
-/**
  * The app layer over test core services. `core` is the core services a test built
  * (and observes), shared with the app layer; their `progress` port, when
- * there is one, is the app's operations list, their test platform is the app's
- * platform, and their `role` picks the default test window (`note-1` for a
- * note window). `overrides` replace fields of the result and reach the app
- * services built over them.
+ * there is one, is the app's operations list, and their `role` picks the
+ * default test window (`note-1` for a note window). `overrides` replace fields
+ * of the result and reach the app services built over them.
  */
 export function createTestAppServices(
   core: CoreServices & {
@@ -79,19 +84,13 @@ export function createTestAppServices(
     overrides.window ??
     createTestWindowService(core.role === 'note-window' ? { label: 'note-1' } : undefined)
   const dialog = overrides.dialog ?? createTestDialogService()
-  const platform: PlatformService =
-    overrides.platform ??
-    (isTestPlatform(core.platform)
-      ? core.platform
-      : createPlatformService({ facts: core.platform }))
+  const systemPreferences = overrides.systemPreferences ?? createTestSystemPreferencesService()
   const clipboard = overrides.clipboard ?? createTestClipboardService()
   const opener = overrides.opener ?? createTestOpenerService({ logger: core.logger })
   const navigation = overrides.navigation ?? createTestNavigationService()
   // Over the core's test activity port, so one emit reaches both layers.
   const activity = (core as { activity?: TestActivityPort }).activity
-  const lifecycle =
-    overrides.lifecycle ??
-    createTestLifecycleService(activity === undefined ? undefined : { activity })
+  const lifecycle = overrides.lifecycle ?? createTestLifecycleService({ activity })
   const app = createAppServices(core, {
     ...createTestAppHost({ window, dialog, operations, clipboard, lifecycle }),
     updater: createTestUpdaterAdapter(),
@@ -107,6 +106,16 @@ export function createTestAppServices(
       platform: core.platform,
       clock: core.clock,
       activity: lifecycle,
+      logger: core.logger,
+    })
+  // Over the test navigation, which replaces the one `createAppServices` built.
+  const noteVisits =
+    overrides.noteVisits ??
+    createNoteVisitService({
+      navigation,
+      graphSession: core.graphSession,
+      ipc: core.ipc,
+      clock: core.clock,
       logger: core.logger,
     })
   const linkNavigation =
@@ -127,16 +136,21 @@ export function createTestAppServices(
     })
   return {
     ...app,
-    theme: createThemeService({ settings: core.settings, storage: core.storage, platform }),
+    theme: createThemeService({
+      settings: core.settings,
+      storage: core.storage,
+      systemPreferences,
+    }),
     ...overrides,
     window,
     dialog,
-    platform,
+    systemPreferences,
     mobileOnboarding,
     clipboard,
     opener,
     lifecycle,
     navigation,
+    noteVisits,
     deepLinkRouter,
     linkNavigation,
   } as TestAppServices

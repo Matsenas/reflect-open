@@ -1,5 +1,12 @@
+import type {
+  CaptureAck as WireCaptureAck,
+  CaptureWireMessage as WireCaptureWireMessage,
+  LinkCaptureEnvelope,
+  TextCaptureEnvelope as WireTextCaptureEnvelope,
+} from '@reflect/types'
 import { z } from 'zod'
 import { xPostEnvelopeSchema, xPostWireSchema } from './bookmark-envelope.ts'
+import { TEXT_CAPTURE_PARENT_MAX_LENGTH } from './text-capture-limits.ts'
 export * from './bookmark-envelope.ts'
 
 /**
@@ -12,8 +19,9 @@ export * from './bookmark-envelope.ts'
  * but zod, and the extension consumes it through the package's
  * `./capture-envelope` subpath without pulling the rest of core.
  *
- * This TS schema is the single source of truth; the Rust host's serde structs
- * (`apps/native-host`) mirror it and must be kept in sync.
+ * The envelope types are generated from `crates/types/src/capture.rs`. These
+ * schemas validate untrusted files and messages against them, with stricter
+ * checks on top.
  */
 
 /**
@@ -70,7 +78,7 @@ export const captureEnvelopeSchema = z.object({
   capturedAt: z.iso.datetime({ offset: true }),
   /** Where the capture originated. */
   source: captureSourceSchema,
-})
+}) satisfies z.ZodType<LinkCaptureEnvelope>
 
 export type CaptureEnvelope = z.infer<typeof captureEnvelopeSchema>
 export type CaptureSource = z.infer<typeof captureSourceSchema>
@@ -85,7 +93,7 @@ export const captureWireMessageSchema = z.object({
   envelope: captureEnvelopeSchema.omit({ screenshotRef: true }),
   /** JPEG screenshot bytes, base64 (no data-URL prefix). */
   screenshotBase64: z.string().min(1).regex(BASE64_RE, 'must be base64').optional(),
-})
+}) satisfies z.ZodType<WireCaptureWireMessage>
 
 export type CaptureWireMessage = z.infer<typeof captureWireMessageSchema>
 
@@ -98,6 +106,16 @@ export type ExtensionCaptureWire = z.infer<typeof extensionCaptureWireSchema>
  * enforces the same number before an envelope is ever spooled.
  */
 export const TEXT_CAPTURE_MAX_LENGTH = 10_000
+
+/** A trimmed, non-empty line of at most `max` characters. */
+function singleLineSchema(max: number) {
+  return z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .regex(/^[^\r\n]+$/, 'must be a single line')
+}
 
 /**
  * What a text capture materializes as on the capture-day daily note. One
@@ -137,17 +155,18 @@ export const textCaptureEnvelopeSchema = z.object({
   /** Discriminates from link envelopes, which carry no `kind`. */
   kind: textCaptureKindSchema,
   /** The payload, already whitespace-folded to one line by the URL parser. */
-  text: z
-    .string()
-    .trim()
-    .min(1)
-    .max(TEXT_CAPTURE_MAX_LENGTH)
-    .regex(/^[^\r\n]+$/, 'must be a single line'),
+  text: singleLineSchema(TEXT_CAPTURE_MAX_LENGTH),
+  /**
+   * The top-level bullet the entry nests under, as the user typed it
+   * (`Inbox` or `[[Inbox]]`). Absent means the end of the note. Ignored for
+   * `task`, which always files into the Tasks section.
+   */
+  parent: singleLineSchema(TEXT_CAPTURE_PARENT_MAX_LENGTH).optional(),
   /** When the link fired, ISO-8601 — decides the daily note it lands on. */
   capturedAt: z.iso.datetime({ offset: true }),
   /** Where the capture came from. */
   source: textCaptureSourceSchema,
-})
+}) satisfies z.ZodType<WireTextCaptureEnvelope>
 
 export type TextCaptureEnvelope = z.infer<typeof textCaptureEnvelopeSchema>
 export type TextCaptureKind = z.infer<typeof textCaptureKindSchema>
@@ -186,6 +205,6 @@ export const captureAckSchema = z.discriminatedUnion('ok', [
     code: z.enum(['no-graph', 'invalid-payload', 'io', 'unsupported-version']),
     message: z.string(),
   }),
-])
+]) satisfies z.ZodType<WireCaptureAck>
 
 export type CaptureAck = z.infer<typeof captureAckSchema>

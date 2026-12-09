@@ -1,16 +1,15 @@
 {
   "name": "@reflect/extension",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "wxt",
     "build": "wxt build",
+    "build:safari": "wxt build -b safari --mv3",
     "zip": "WXT_STORE_BUILD=true wxt zip",
     "zip:unpacked": "wxt zip",
-    "typecheck": "wxt prepare && tsc -b",
-    "test": "vitest run",
-    "postinstall": "wxt prepare"
+    "gen:wxt": "wxt prepare"
   },
   "dependencies": {
     "@post-embed/exporter": "^0.5.0",
@@ -18,21 +17,21 @@
     "@reflect/core": "workspace:*",
     "@reflect/design-system": "workspace:*",
     "defuddle": "^0.19.6",
-    "lucide-react": "^1.61.0",
+    "lucide-react": "^1.62.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.3",
+    "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@wxt-dev/module-react": "^1.2.2",
-    "tailwindcss": "^4.3.3",
+    "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
-    "vite": "^8.3.5",
-    "vitest": "^5.0.5",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1",
     "vitest-fail-on-console": "^0.10.1",
-    "wxt": "^0.21.4"
+    "wxt": "^0.21.5"
   }
 }

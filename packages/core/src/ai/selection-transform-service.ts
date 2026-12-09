@@ -12,6 +12,7 @@ import type { AiProviderConfigService } from './ai-provider-config-service.ts'
 import type { ChatModelOption } from './chat/model-options.ts'
 import type { LanguageModelService } from './language-model-service.ts'
 import { renderSelectionPrompt } from './selection-prompts.ts'
+import { returnNull } from '@ocavue/utils'
 
 /**
  * The editor AI menu's provider call: one BYOK streaming completion that
@@ -100,7 +101,8 @@ class SelectionTransformServiceImpl implements SelectionTransformService {
     const base =
       modelOverride === null
         ? providerConfig.defaultProvider()
-        : (providerConfig.list().find((entry) => entry.id === modelOverride.configId) ?? null)
+        : (providerConfig.get().providers.find((entry) => entry.id === modelOverride.configId) ??
+          null)
     if (base === null) {
       yield { type: 'error', message: 'Add an AI provider in Settings to use AI prompts.' }
       return
@@ -123,7 +125,7 @@ class SelectionTransformServiceImpl implements SelectionTransformService {
       throw cause
     }
 
-    const apiKey = await credentials.read(config).catch(() => null)
+    const apiKey = await credentials.read(config).catch(returnNull)
     if (apiKey === null) {
       yield {
         type: 'error',
