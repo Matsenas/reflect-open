@@ -152,10 +152,7 @@ export function DayColumn({
         backgroundImage: HOUR_LINES,
         backgroundSize: `100% ${HOUR_HEIGHT}px`,
       }}
-      className={cn(
-        'relative snap-start border-l border-border',
-        nowMinutes !== null && 'bg-accent/[0.03]',
-      )}
+      className={cn('relative border-l border-border', nowMinutes !== null && 'bg-accent/[0.03]')}
     >
       {events.map((event) => (
         <CalendarEventBlock

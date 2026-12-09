@@ -105,6 +105,11 @@ type PendingScroll =
 
 /** A week this far from the loaded days is glided to; further ones are jumped to. */
 const MAX_GLIDE_WEEKS = 8
+/**
+ * How long the calendar must rest after the user scrolls it before it
+ * settles on the nearest day's edge.
+ */
+const SETTLE_DELAY_MS = 140
 /** How long after the user's last wheel or key the calendar may still move (snapping, momentum). */
 const USER_SCROLL_MS = 700
 /** How long a smooth scroll of ours may take. */
@@ -373,11 +378,45 @@ export function WeekGrid({
   // the laid-out grid.
   useLayoutEffect(applyPending)
 
+  // The calendar settles with a day at its left edge once the user stops
+  // scrolling. Reflect does this rather than CSS scroll snapping: WebKit
+  // keeps its own idea of the snap point last landed on, misses Reflect's
+  // own scrolls, and snaps back to it at the next change of layout.
+  const settleTimerRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current)
+      }
+    }
+  }, [])
+  const settleOnDay = (): void => {
+    settleTimerRef.current = null
+    const scroller = scrollerRef.current
+    if (scroller === null || dayWidth === 0 || pendingRef.current !== null) {
+      return
+    }
+    if (pressRef.current?.dragging === true) {
+      // Still held, as when dragging the scrollbar.
+      settleTimerRef.current = window.setTimeout(settleOnDay, SETTLE_DELAY_MS)
+      return
+    }
+    const target = Math.round(scroller.scrollLeft / dayWidth) * dayWidth
+    if (Math.abs(target - scroller.scrollLeft) > 1) {
+      allowScroll(OWN_SMOOTH_SCROLL_MS)
+      scroller.scrollTo({ left: target, behavior: 'smooth' })
+    }
+  }
+
   const onScroll = (): void => {
     const scroller = scrollerRef.current
     if (scroller === null || dayWidth === 0 || keepView(scroller)) {
       return
     }
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current)
+    }
+    settleTimerRef.current = window.setTimeout(settleOnDay, SETTLE_DELAY_MS)
     const first = days[Math.min(Math.round(scroller.scrollLeft / dayWidth), days.length - 1)]
     if (first !== undefined && first !== reportedRef.current) {
       reportedRef.current = first
@@ -432,7 +471,7 @@ export function WeekGrid({
         }}
         onTouchMove={() => allowScroll(USER_SCROLL_MS)}
         style={{ scrollPaddingLeft: GUTTER_WIDTH }}
-        className="min-h-0 min-w-0 flex-1 snap-x snap-mandatory overflow-auto"
+        className="min-h-0 min-w-0 flex-1 overflow-auto"
       >
         <div style={{ width: GUTTER_WIDTH + days.length * dayWidth }}>
           <div className="sticky top-0 z-40 border-b border-border bg-surface">
