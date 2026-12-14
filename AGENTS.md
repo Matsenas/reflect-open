@@ -42,16 +42,22 @@ workflow above wherever they conflict.
 - `master` is the fork's product branch: what gets built and shipped, and the
   base for every fork PR. Remotes: `origin` = `Matsenas/reflect-open`,
   `upstream` = `team-reflect/reflect-open`.
+- **Every PR into `master` is merged with *Create a merge commit*. Never
+  squash or rebase.** The repository allows only merge commits (Settings →
+  General → Pull Requests: squash and rebase merging off), so the merge button
+  cannot pick anything else. Squashing an upstream sync drops upstream's
+  commits from `master`'s history: GitHub then shows the fork as behind, and
+  the next sync re-applies those commits and conflicts. A feature branch can
+  carry upstream history too, after it merges a sync, so the same rule holds
+  for feature PRs.
 - Upstream arrives only through the rolling `sync/upstream` → `master` PR,
-  opened weekly by a cloud routine. Merge it with **Create a merge commit** —
-  never squash or rebase it, which rewrites upstream history and makes every
-  later sync conflict.
-- Squash-merge the fork's own feature PRs so each feature is one commit on
-  `master`, easy to find or revert, and its conventional PR title drives the
-  version bump and changelog. Before squashing, check that the PR's diff
-  against `master` holds only fork changes: if its branch merged an upstream
-  sync that `master` lacks, merge that sync into `master` first (with a merge
-  commit), or squashing turns upstream's commits into a fork commit.
+  opened weekly by a cloud routine.
+- Keep a fork feature PR to one commit, or a few clean ones, by tidying the
+  branch before merging (an interactive rebase of the feature branch itself,
+  never of anything already on `master`). The merge commit takes the PR's
+  conventional title, which drives the version bump and changelog. If a
+  squash ever lands on `master` by mistake, revert it and merge the branch
+  again with a merge commit; never force-push `master` to undo it.
 - Never rebase or force-push `master`. Never use GitHub's *Sync fork →
   Discard commits*.
 - Open fork PRs against `Matsenas/reflect-open` `master`. Open PRs against
