@@ -13,6 +13,7 @@ import {
 import { audioMemoFromPath, audioMemoPartFromPath } from './audio-memo.ts'
 import type { AiCredentialService } from '../ai/ai-credential-service.ts'
 import type { AiProviderConfigService } from '../ai/ai-provider-config-service.ts'
+import type { OpenAiRegion } from '../ai/openai-region.ts'
 import {
   TRANSCRIPTION_MAX_SEGMENT_BYTES,
   type TranscriptionProvider,
@@ -250,6 +251,10 @@ interface TranscribeSessionPartsInput {
   session: AudioMemoSession
   provider: TranscriptionProvider
   apiKey: string
+  /**
+   * OpenAI only: the key's data-residency region (absent = global endpoint).
+   */
+  openAiRegion?: OpenAiRegion | undefined
   /**
    * User transcription hint, if any.
    */
@@ -553,6 +558,7 @@ class AudioMemoTranscriptionServiceImpl implements AudioMemoTranscriptionService
           session,
           provider: config.provider,
           apiKey,
+          openAiRegion: config.provider === 'openai' ? config.region : undefined,
           prompt: input.transcriptionPrompt,
           generation: input.generation,
           isStale: stale,
@@ -888,6 +894,7 @@ class AudioMemoTranscriptionServiceImpl implements AudioMemoTranscriptionService
         const text = await transcription.transcribe({
           provider: input.provider,
           apiKey: input.apiKey,
+          openAiRegion: input.openAiRegion,
           prompt: input.prompt,
           audio: new Blob([bytes], { type: part.memo.mimeType }),
           mimeType: part.memo.mimeType,

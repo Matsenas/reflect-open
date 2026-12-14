@@ -123,9 +123,9 @@ export {
 } from './daily/week-window.ts'
 export {
   APP_COMMANDS,
-  type AppCommand,
   type AppCommandId,
-  type AppCommandTarget,
+  type Command,
+  type CommandDeclaration,
 } from './commands/app-commands.ts'
 export { installAppMenu } from './commands/app-menu.ts'
 export { attachFilesToNote } from './commands/attach-files.ts'
@@ -157,7 +157,6 @@ export {
 } from './commands/context-menu-service.ts'
 export { type NoteEntry, type PaletteHit, type PaletteSections } from './search/palette-entries.ts'
 export { type PaletteSearchService } from './search/palette-search-service.ts'
-export { type AllNotesSearchService } from './search/all-notes-search-service.ts'
 export { deepLinkForRoute } from './navigation/deep-link-format.ts'
 export { type DeepLinkRouter } from './navigation/deep-link-router.ts'
 export {

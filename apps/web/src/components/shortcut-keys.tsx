@@ -1,5 +1,5 @@
 import { useMemo, type ReactElement } from 'react'
-import { Kbd, KBD_FRAME_CLASS } from '@/components/kbd.tsx'
+import { KBD_FRAME_CLASS } from '@/components/kbd.tsx'
 import { formatBinding } from '@reflect/app'
 import { cn } from '@/lib/utils.ts'
 import { useCoreServices } from '@/services/services-provider.tsx'
@@ -9,32 +9,23 @@ interface ShortcutKeysProps {
    * A keymap-registry binding, e.g. `Mod-d` or `Mod-\`.
    */
   binding: string
-  variant?: 'pill' | 'separate' | 'ghost'
-  rangeEnd?: number | undefined
+  /**
+   * Render as borderless inline text instead of a keycap pill.
+   */
+  ghost?: boolean
   className?: string
 }
 
-export function ShortcutKeys({
-  binding,
-  variant = 'pill',
-  rangeEnd,
-  className,
-}: ShortcutKeysProps): ReactElement {
+/**
+ * Renders a registry binding with all keys grouped inside a single bordered
+ * pill (⌘D on Apple, Ctrl D elsewhere), not one keycap per key. The display
+ * half of the central keymap registry: every surface that hints a shortcut
+ * goes through this so bindings read the same way.
+ */
+export function ShortcutKeys({ binding, ghost, className }: ShortcutKeysProps): ReactElement {
   const { platform } = useCoreServices()
   const keys = useMemo(() => formatBinding(binding, platform.isApplePlatform), [binding, platform])
-  if (variant === 'separate') {
-    return (
-      <span aria-hidden className={cn('flex shrink-0 items-center gap-1', className)}>
-        {keys.map((key, index) => (
-          <Kbd key={index} variant="compact">
-            {key}
-            {rangeEnd && index === keys.length - 1 && '–' + rangeEnd}
-          </Kbd>
-        ))}
-      </span>
-    )
-  }
-  if (variant === 'ghost') {
+  if (ghost) {
     return (
       <span aria-hidden className={cn('shrink-0 font-shortcut text-2xs uppercase', className)}>
         {keys.join('')}
@@ -48,7 +39,7 @@ export function ShortcutKeys({
           key={index}
           className={cn(
             'block text-center font-shortcut leading-4',
-            key.length === 1 ? '-mx-0.5 min-w-4' : 'mx-0.5',
+            key.length === 1 ? '-mx-0.5 min-w-[1lh]' : 'mx-0.5',
           )}
         >
           {key}

@@ -19,7 +19,7 @@ import '@/styles/index.css'
 // Start the platform root's boot-critical work (on mobile, the
 // iCloud-container resolve) now, ahead of React's first render.
 warmPlatformRoot()
-// Cross-window commands sent to this window run here.
+// Menu commands that another window sends here run in this window.
 appServices.appMenu.connect()
 registerAppKeymaps(appServices.keymap)
 installAppMenu(appServices.appMenu).catch((cause: unknown) => {

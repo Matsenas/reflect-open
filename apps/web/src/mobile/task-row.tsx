@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils.ts'
 import { hapticImpactLight } from '@/mobile/haptics.ts'
 import { useMobileServices } from '@/mobile/mobile-services.ts'
 import { SwipeRow } from '@/mobile/swipe-row.tsx'
-import { useSetting } from '@/providers/settings-provider.tsx'
+import { useDateFormat } from '@/providers/settings-provider.tsx'
 
 /**
  * Minimum height (px) of a row with its bottom border: a single-line row.
@@ -55,7 +55,7 @@ export function MobileTaskRow({
   onDelete,
 }: MobileTaskRowProps): ReactElement {
   const { haptics } = useMobileServices()
-  const dateFormat = useSetting('dateFormat')
+  const dateFormat = useDateFormat()
   const key = task.taskId
   const label = task.text || 'Empty task'
   const edit = (): void => onEdit(task)

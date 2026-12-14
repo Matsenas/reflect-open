@@ -1,13 +1,10 @@
+import type { NoteListEntry } from '@reflect/types'
 import { memo, type MouseEvent, type ReactElement } from 'react'
-import {
-  formatRecencyLabel,
-  type DateFormat,
-  type FilteredSearchHit,
-  type TimeFormat,
-} from '@reflect/core'
+import { formatRecencyLabel } from '@reflect/core'
 import { cn } from '@/lib/utils.ts'
 import type { ModClickEvent } from '@/hooks/use-note-link-navigation.ts'
-import { formatNoteLabel } from '@/lib/note-label.ts'
+import { useDateFormat, useTimeFormat } from '@/providers/settings-provider.tsx'
+import { useNoteLabel } from '@/hooks/use-note-label.ts'
 
 /**
  * The shared column template (Subject · Snippet · Tags · Updated), the header
@@ -20,7 +17,7 @@ export const ALL_NOTES_GRID =
 export const ALL_NOTES_ROW_HEIGHT_PX = 48
 
 interface AllNotesRowProps {
-  note: FilteredSearchHit
+  note: NoteListEntry
   selected: boolean
   /**
    * Body click: select, honoring ⌘/Ctrl (toggle) and Shift (range) modifiers.
@@ -31,8 +28,6 @@ interface AllNotesRowProps {
    */
   onToggle: (path: string, event: Pick<MouseEvent, 'shiftKey'>) => void
   onOpen: (path: string, event?: ModClickEvent) => void
-  dateFormat: DateFormat
-  timeFormat: TimeFormat
 }
 
 /**
@@ -46,9 +41,10 @@ export const AllNotesRow = memo(function AllNotesRow({
   onSelect,
   onToggle,
   onOpen,
-  dateFormat,
-  timeFormat,
 }: AllNotesRowProps): ReactElement {
+  const dateFormat = useDateFormat()
+  const timeFormat = useTimeFormat()
+  const noteLabel = useNoteLabel()
   return (
     <div
       data-note-path={note.path}
@@ -109,12 +105,12 @@ export const AllNotesRow = memo(function AllNotesRow({
           selected ? 'text-accent' : 'text-text',
         )}
       >
-        {formatNoteLabel(note, dateFormat)}
+        {noteLabel(note)}
       </button>
       <span
         className={cn('truncate text-[13px]', selected ? 'text-accent' : 'text-text-secondary')}
       >
-        {note.preview}
+        {note.snippet}
       </span>
       <span className="truncate text-right text-[13px] text-text-secondary">
         {note.tags.map((tag) => `#${tag}`).join(' ')}

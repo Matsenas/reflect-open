@@ -1,4 +1,4 @@
-import type { DailyNoteRow } from '@reflect/types'
+import type { DailyNoteRow, RecentNoteRow } from '@reflect/types'
 import type { MaybePromise } from '@reflect/utils'
 import type {
   Tool,
@@ -11,10 +11,9 @@ import type { RetrievalService, RetrieveOptions } from '../../embeddings/retriev
 import type { AssetPrivacyService } from '../../assets/asset-privacy-service.ts'
 import type { NoteFileService } from '../../graph/note-file-service.ts'
 import type { AssetReferences } from '../../indexing/asset-refs.ts'
-import { tagSearchQuery } from '../../indexing/filter-query.ts'
-import type { FilteredSearchHit, SearchService } from '../../indexing/search-service.ts'
+import type { NoteListService } from '../../indexing/note-list-service.ts'
 import type { DailyNotesRange } from '../../daily/daily-note-service.ts'
-import { foldTag, isTagName } from '../../markdown/index.ts'
+import { isTagName } from '../../markdown/extract.ts'
 import type {
   CloudNoteListing,
   CloudSearchHit,
@@ -149,13 +148,13 @@ export const listDailyNotesInput = z.object({
  * Shape one query row for the listings gate (epoch mtime → ISO timestamp).
  */
 function listingCandidate(
-  row: DailyNoteRow | FilteredSearchHit,
+  row: RecentNoteRow | DailyNoteRow,
 ): CloudSendable & Omit<CloudNoteListing, 'path'> {
   return {
     path: row.path,
     isPrivate: row.isPrivate,
     title: row.title,
-    dailyDate: row.dailyDate,
+    dailyDate: 'dailyDate' in row ? row.dailyDate : null,
     snippet: row.preview,
     modifiedAt: new Date(row.mtime).toISOString(),
   }
@@ -181,7 +180,7 @@ export interface DailyNoteQueries {
 export interface NoteToolsServiceDeps {
   readonly retrieval: RetrievalService
   readonly noteFile: NoteFileService
-  readonly search: Pick<SearchService, 'searchWithFilters'>
+  readonly noteList: NoteListService
   readonly dailyNotes: DailyNoteQueries
   readonly assetReferences: AssetReferences
   readonly assetPrivacy: AssetPrivacyService
@@ -199,7 +198,7 @@ class NoteToolsServiceImpl implements NoteToolsService {
   build(options: BuildNoteToolsOptions): NoteTools {
     const {
       retrieval,
-      search,
+      noteList,
       dailyNotes,
       privacy,
       noteFile,
@@ -247,15 +246,13 @@ class NoteToolsServiceImpl implements NoteToolsService {
           if (tag != null && !isTagName(tag)) {
             return { ok: false, tag, error: INVALID_TAG_ERROR }
           }
-          const query = tagSearchQuery(tag == null ? [] : [foldTag(tag)])
-          const hits = await search.searchWithFilters(query, {
+          const rows = await noteList.listRecentNotes({
             limit: limit ?? DEFAULT_RECENT_LIMIT,
-            notesOnly: true,
-            excludePrivate: true,
+            tag: tag ?? null,
           })
           return {
             ok: true,
-            notes: await privacy.cloudSafeNoteListings(hits.map(listingCandidate)),
+            notes: await privacy.cloudSafeNoteListings(rows.map(listingCandidate)),
           }
         },
       },

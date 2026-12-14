@@ -57,6 +57,21 @@ describe('AiKeyValidationService', () => {
     expect(calls[5]!.headers.get('Authorization')).toBeNull()
   })
 
+  it('probes a data-residency OpenAI key on its regional endpoint', async () => {
+    const urls: string[] = []
+    const recordingFetch: typeof fetch = (input) => {
+      urls.push(String(input))
+      return Promise.resolve(new Response(null, { status: 200 }))
+    }
+
+    await validateApiKey(
+      { provider: 'openai', apiKey: 'sk-test', openAiRegion: 'eu' },
+      recordingFetch,
+    )
+
+    expect(urls).toEqual(['https://eu.api.openai.com/v1/models'])
+  })
+
   it('reads an ok response as valid', async () => {
     expect(
       await validateApiKey({ provider: 'openai', apiKey: 'sk-test' }, fetchReturning(200)),

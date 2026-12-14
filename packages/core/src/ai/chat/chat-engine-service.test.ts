@@ -9,8 +9,10 @@ import type {
 } from '@ai-sdk/provider'
 import type { RetrievalHit } from '../../embeddings/retrieval-service.ts'
 import { createAssetPrivacyService } from '../../assets/asset-privacy-service.ts'
+import { createNoteListService } from '../../indexing/note-list-service.ts'
 import { cloudSafeGraphContext, createPrivacyService } from '../../privacy/privacy-service.ts'
 import {
+  createTestDatabaseService,
   createTestLanguageModelService,
   createTestLoggerService,
   createTestNoteFileService,
@@ -70,7 +72,7 @@ function createNoteTools(effects?: {
   return createNoteToolsService({
     retrieval,
     noteFile,
-    search: { searchWithFilters: () => Promise.resolve([]) },
+    noteList: createNoteListService({ database: createTestDatabaseService() }),
     dailyNotes: { listDailyNotes: () => [] },
     assetReferences,
     assetPrivacy: createAssetPrivacyService({ noteFile, xArchive, assetReferences }),

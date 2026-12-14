@@ -1,3 +1,3 @@
-import type { AppCommand, PaletteSections as CorePaletteSections } from '@reflect/app'
+import type { Command, PaletteSections as CorePaletteSections } from '@reflect/app'
 
-export type PaletteSections = CorePaletteSections<AppCommand>
+export type PaletteSections = CorePaletteSections<Command>

@@ -6,6 +6,7 @@ import type { AiProviderConfig } from '../settings/schema.ts'
 import { APP_REVIEW_STUB_KEY, createDemoModel, DEMO_REPLY_TEXT } from './app-review-demo.ts'
 import {
   createTestChatGptAuth,
+  createTestDatabaseService,
   createTestHttpService,
   createTestLoggerService,
   createTestNoteFileService,
@@ -14,6 +15,7 @@ import {
 } from '../testing/index.ts'
 import { createAssetPrivacyService } from '../assets/asset-privacy-service.ts'
 import { createPrivacyService } from '../privacy/privacy-service.ts'
+import { createNoteListService } from '../indexing/note-list-service.ts'
 import { createNoteToolsService } from './chat/note-tools-service.ts'
 import { createChatEngineService, type ChatStreamEvent } from './chat/chat-engine-service.ts'
 import { fitToContextWindow } from './chat/context-window.ts'
@@ -56,7 +58,7 @@ describe('createDemoModel', () => {
       noteTools: createNoteToolsService({
         retrieval: createTestRetrievalService(),
         noteFile,
-        search: { searchWithFilters: () => Promise.resolve([]) },
+        noteList: createNoteListService({ database: createTestDatabaseService() }),
         dailyNotes: { listDailyNotes: () => [] },
         assetReferences,
         assetPrivacy: createAssetPrivacyService({ noteFile, xArchive, assetReferences }),

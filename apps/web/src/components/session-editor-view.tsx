@@ -25,7 +25,15 @@ import { useWikiLinkHoverPreview } from '@/editor/use-wiki-link-hover-preview.ts
 import { cn } from '@/lib/utils.ts'
 import { useGraphInfo } from '@/providers/graph-provider.tsx'
 import { useNoteSearchQuery, useNoteSearchReport } from '@/providers/note-find-provider.tsx'
-import { useSetting } from '@/providers/settings-provider.tsx'
+import {
+  useDateFormat,
+  useEditorBulletAfterHeading,
+  useEditorDefaultBullet,
+  useEditorMarkdownSyntax,
+  useEditorSmoothCaretAnimation,
+  useEditorSpellCheck,
+  useTimeFormat,
+} from '@/providers/settings-provider.tsx'
 import { useCoreServices } from '@/services/services-provider.tsx'
 
 interface SessionEditorViewProps {
@@ -80,13 +88,13 @@ export function SessionEditorView({
   const [initialContent] = useState(() => session.editorSeed() ?? '')
   const [seedRevision] = useState(() => session.editorRevision())
   const editorRevisionRef = useRef(seedRevision)
-  const dateFormat = useSetting('dateFormat')
-  const timeFormat = useSetting('timeFormat')
-  const editorMarkdownSyntax = useSetting('editorMarkdownSyntax')
-  const editorSpellCheck = useSetting('editorSpellCheck')
-  const editorSmoothCaretAnimation = useSetting('editorSmoothCaretAnimation')
-  const editorDefaultBullet = useSetting('editorDefaultBullet')
-  const editorBulletAfterHeading = useSetting('editorBulletAfterHeading')
+  const dateFormat = useDateFormat()
+  const timeFormat = useTimeFormat()
+  const editorMarkdownSyntax = useEditorMarkdownSyntax()
+  const editorSpellCheck = useEditorSpellCheck()
+  const editorSmoothCaretAnimation = useEditorSmoothCaretAnimation()
+  const editorDefaultBullet = useEditorDefaultBullet()
+  const editorBulletAfterHeading = useEditorBulletAfterHeading()
   const { platform, linkPreview } = useCoreServices()
 
   const {
@@ -250,7 +258,6 @@ export function SessionEditorView({
         onWikilinkSearch={onWikilinkSearch}
         onTagSearch={onTagSearch}
         onSelectionMenuSearch={aiMenu.onSelectionMenuSearch}
-        selectionMenuAffordance={aiMenu.selectionMenuAffordance}
         pendingReplacementActions={aiMenu.pendingReplacementActions}
         onPendingReplacementResolve={aiMenu.onPendingReplacementResolve}
         onSlashMenuSearch={onSlashMenuSearch}

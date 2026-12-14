@@ -3,6 +3,7 @@ import {
   type AiProviderConfig,
   type AiProvidersState,
   type NewAiProvider,
+  type OpenAiRegion,
 } from '@reflect/core'
 import { useSelector } from '@/lib/use-store.ts'
 import { useCoreServices } from '@/services/services-provider.tsx'
@@ -26,6 +27,8 @@ interface UseAiProvidersValue {
   removeProvider: (id: string) => Promise<void>
   makeDefault: (id: string) => void
   setDefaultModel: (id: string, model: string) => void
+  /** Change an OpenAI entry's data-residency region (undefined = global). */
+  setOpenAiRegion: (id: string, region: OpenAiRegion | undefined) => void
 }
 
 function selectProviders(state: AiProvidersState): AiProviderConfig[] {
@@ -48,5 +51,6 @@ export function useAiProviders(): UseAiProvidersValue {
     },
     makeDefault: (id) => service.makeDefault(id),
     setDefaultModel: (id, model) => service.setDefaultModel(id, model),
+    setOpenAiRegion: (id, region) => service.setOpenAiRegion(id, region),
   }
 }

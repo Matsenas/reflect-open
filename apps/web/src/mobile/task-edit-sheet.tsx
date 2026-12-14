@@ -16,7 +16,13 @@ import { useTaskDraft } from '@/lib/tasks/use-task-draft.ts'
 import { cn } from '@/lib/utils.ts'
 import { hapticImpactLight } from '@/mobile/haptics.ts'
 import { useMobileServices } from '@/mobile/mobile-services.ts'
-import { useSetting } from '@/providers/settings-provider.tsx'
+import {
+  useDateFormat,
+  useEditorMarkdownSyntax,
+  useEditorSmoothCaretAnimation,
+  useEditorSpellCheck,
+  useTimeFormat,
+} from '@/providers/settings-provider.tsx'
 import { useCoreServices } from '@/services/services-provider.tsx'
 import { noop } from '@ocavue/utils'
 
@@ -63,11 +69,11 @@ export function MobileTaskEditSheet({
   autoFocusEditor = false,
 }: MobileTaskEditSheetProps): ReactElement {
   const { haptics } = useMobileServices()
-  const dateFormat = useSetting('dateFormat')
-  const timeFormat = useSetting('timeFormat')
-  const editorMarkdownSyntax = useSetting('editorMarkdownSyntax')
-  const editorSpellCheck = useSetting('editorSpellCheck')
-  const editorSmoothCaretAnimation = useSetting('editorSmoothCaretAnimation')
+  const dateFormat = useDateFormat()
+  const timeFormat = useTimeFormat()
+  const editorMarkdownSyntax = useEditorMarkdownSyntax()
+  const editorSpellCheck = useEditorSpellCheck()
+  const editorSmoothCaretAnimation = useEditorSmoothCaretAnimation()
   const navigateWikiLink = useWikiLinkNavigation()
   const onLinkClick = useMarkdownLinkClick(null)
   const navigateTag = useTagNavigation()

@@ -10,7 +10,7 @@ import {
   useIndexGeneration,
 } from '@/providers/graph-provider.tsx'
 import { useMobileStorageKind } from '@/providers/use-mobile-graph-boot.ts'
-import { useSetting, useSettingsService } from '@/providers/settings-provider.tsx'
+import { useDateFormat, useSettingsService } from '@/providers/settings-provider.tsx'
 import { useGitSyncState } from '@/providers/sync-provider.tsx'
 import { useRouterState, useRouterActions } from '@/routing/router.tsx'
 import { useGraphServices } from '@/services/services-provider.tsx'
@@ -23,7 +23,7 @@ function Probe(): ReactElement {
   const indexing = useGraphIndexing()
   const recents = useGraphRecents()
   const mobileStorageKind = useMobileStorageKind()
-  const dateFormat = useSetting('dateFormat')
+  const dateFormat = useDateFormat()
   const settingsService = useSettingsService()
   const { route } = useRouterState()
   const { navigate } = useRouterActions()

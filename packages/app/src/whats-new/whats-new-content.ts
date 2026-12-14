@@ -24,26 +24,6 @@ const MENUS_BODY =
  * marketing version's list, and each update shows only the items not seen yet.
  */
 export const WHATS_NEW: Readonly<Record<string, readonly WhatsNewItem[]>> = {
-  '0.23.0': [
-    {
-      id: 'gpt-6-3-astra',
-      title: 'New AI models',
-      body: 'You can now choose GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2 Sol, and Gemini 4 Neon.',
-      platforms: ALL_PLATFORMS,
-    },
-    {
-      id: 'selection-ai-button-setting',
-      title: 'AI button on selection',
-      body: 'The AI button next to selected text now shows only once an AI provider is set up, and you can turn it off in Settings.',
-      platforms: ALL_PLATFORMS,
-    },
-    {
-      id: 'search-keyboard-shortcuts',
-      title: 'Search keyboard shortcuts',
-      body: 'Browse shortcuts by category or search by action or key combination.',
-      platforms: ['darwin', 'windows', 'linux'],
-    },
-  ],
   '0.22.0': [
     {
       id: 'background-updates',
@@ -56,42 +36,6 @@ export const WHATS_NEW: Readonly<Record<string, readonly WhatsNewItem[]>> = {
       title: 'Updates in Settings',
       body: 'Settings now shows your version and lets you check for and install updates.',
       platforms: ['windows', 'linux'],
-    },
-    {
-      id: 'windows-title-bar-theme',
-      title: 'Title bar theme',
-      body: 'The window title bar now follows your Reflect theme.',
-      platforms: ['windows'],
-    },
-    {
-      id: 'icloud-keep-downloaded',
-      title: 'iCloud download hint',
-      body: 'If notes keep waiting to download from iCloud, Settings asks you to turn on Keep Downloaded.',
-      platforms: ['darwin', 'ios'],
-    },
-    {
-      id: 'system-ssh',
-      title: 'SSH Git remotes',
-      body: 'SSH remotes now use your system SSH, so your SSH config, agent, and hardware keys work.',
-      platforms: ['darwin', 'linux'],
-    },
-    {
-      id: 'back-restores-cursor',
-      title: 'Back keeps your cursor',
-      body: 'Going Back or Forward to a note now puts the cursor where you left it.',
-      platforms: ['darwin', 'windows', 'linux'],
-    },
-    {
-      id: 'title-cursor-on-open',
-      title: 'Cursor in the title',
-      body: 'Fixed a bug where an opened note put the cursor at the start of its title, so Enter split the title.',
-      platforms: ['darwin', 'windows', 'linux'],
-    },
-    {
-      id: 'note-window-shortcuts',
-      title: 'Shortcuts in note windows',
-      body: 'Fixed a bug where app shortcuts in a note window did nothing or left the main window in the background.',
-      platforms: ['darwin', 'windows', 'linux'],
     },
   ],
   '0.21.0': [

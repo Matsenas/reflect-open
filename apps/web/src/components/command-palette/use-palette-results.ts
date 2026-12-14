@@ -6,7 +6,11 @@ import { useEmbedStatus } from '@/lib/use-embed-status.ts'
 import { useFrozen } from '@/lib/use-frozen.ts'
 import { useToday } from '@/lib/use-today.ts'
 import { useGraphInfo } from '@/providers/graph-provider.tsx'
-import { useSetting } from '@/providers/settings-provider.tsx'
+import {
+  useDateFormat,
+  useSemanticSearchEnabled,
+  useWeekStartDay,
+} from '@/providers/settings-provider.tsx'
 import { useRouterState } from '@/routing/router.tsx'
 import { useAppServices } from '@/services/services-provider.tsx'
 import type { PaletteSections } from './entries.ts'
@@ -40,9 +44,9 @@ export function usePaletteResults(open: boolean, query: string): PaletteResults 
   // for the session, but its results must not. Plain-text queries blend
   // semantic hits via RRF and degrade invisibly to lexical without either.
   // Filtered queries stay constraint-based, filters are exact by nature.
-  const semanticSearchEnabled = useSetting('semanticSearchEnabled')
-  const dateFormat = useSetting('dateFormat')
-  const weekStartDay = useSetting('weekStartDay')
+  const semanticSearchEnabled = useSemanticSearchEnabled()
+  const dateFormat = useDateFormat()
+  const weekStartDay = useWeekStartDay()
   const embed = useEmbedStatus()
   const hybrid = semanticSearchEnabled && embed.status === 'ready'
 

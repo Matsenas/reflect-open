@@ -3,6 +3,7 @@ import type { HttpService } from '../ports/http-service.ts'
 import { bytesToBase64, safeParseJson } from '@reflect/utils'
 import { AppError } from '../errors.ts'
 import { APP_REVIEW_STUB_KEY, stubTranscriptBody } from './app-review-demo.ts'
+import { openAiBaseUrl, type OpenAiRegion } from './openai-region.ts'
 import type { TranscriptionProvider } from './provider-config.ts'
 import {
   httpError,
@@ -44,6 +45,10 @@ export const GOOGLE_TRANSCRIPTION_FALLBACK_MODEL = 'gemini-flash-latest'
 export interface TranscriptionRequest {
   provider: TranscriptionProvider
   apiKey: string
+  /**
+   * OpenAI only: the key's data-residency region (absent = global endpoint).
+   */
+  openAiRegion?: OpenAiRegion | undefined
   audio: Blob
   /**
    * The recording's MIME type, possibly with codec parameters.
@@ -182,7 +187,7 @@ async function transcribeWithOpenAi(
     }
     return send(
       fetchFn,
-      'https://api.openai.com/v1/audio/transcriptions',
+      `${openAiBaseUrl(request.openAiRegion)}/audio/transcriptions`,
       {
         method: 'POST',
         headers: { Authorization: `Bearer ${request.apiKey}` },

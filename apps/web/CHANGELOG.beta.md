@@ -1,41 +1,5 @@
 # Changelog
 
-## [0.23.0-beta.2](https://github.com/team-reflect/reflect-open/compare/v0.23.0-beta.1...v0.23.0-beta.2) (2026-12-12)
-
-
-### Features
-
-* add a setting to hide the AI button on selection ([#2522](https://github.com/team-reflect/reflect-open/issues/2522)) ([1714f5c](https://github.com/team-reflect/reflect-open/commit/1714f5c37dde45c59dd47eb87af987e1d28beed8))
-* group and search keyboard shortcuts ([#2525](https://github.com/team-reflect/reflect-open/issues/2525)) ([64fa654](https://github.com/team-reflect/reflect-open/commit/64fa65420dfc8e81b0401a7bc874e74e69a5a096))
-
-## [0.23.0-beta.1](https://github.com/team-reflect/reflect-open/compare/v0.22.0...v0.23.0-beta.1) (2026-12-12)
-
-
-### Features
-
-* add new AI models ([#2518](https://github.com/team-reflect/reflect-open/issues/2518)) ([612f98e](https://github.com/team-reflect/reflect-open/commit/612f98eaad5e49bbc35cb90b4fcb4b29965e8104))
-
-## [0.22.0-beta.7](https://github.com/team-reflect/reflect-open/compare/v0.22.0-beta.6...v0.22.0-beta.7) (2026-12-12)
-
-
-### Bug Fixes
-
-* keep editor popups below the command palette ([#2515](https://github.com/team-reflect/reflect-open/issues/2515)) ([ed03d78](https://github.com/team-reflect/reflect-open/commit/ed03d78c93c52901adc1745bf4ae9b710991f12a))
-
-## [0.22.0-beta.6](https://github.com/team-reflect/reflect-open/compare/v0.22.0-beta.5...v0.22.0-beta.6) (2026-12-11)
-
-
-### Bug Fixes
-
-* **desktop:** sync the native theme with the app theme ([#2506](https://github.com/team-reflect/reflect-open/issues/2506)) ([330fe52](https://github.com/team-reflect/reflect-open/commit/330fe5267d8fdbb63a6d7eb103dbced223f317c4))
-
-## [0.22.0-beta.5](https://github.com/team-reflect/reflect-open/compare/v0.22.0-beta.4...v0.22.0-beta.5) (2026-12-07)
-
-
-### Bug Fixes
-
-* **desktop:** focus main window on cross-window commands ([#2501](https://github.com/team-reflect/reflect-open/issues/2501)) ([53874cb](https://github.com/team-reflect/reflect-open/commit/53874cb7ea3d80f6655230e3ae52d2ffcf5b2276))
-
 ## [0.22.0-beta.4](https://github.com/team-reflect/reflect-open/compare/v0.22.0-beta.3...v0.22.0-beta.4) (2026-12-05)
 
 

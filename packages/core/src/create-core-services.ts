@@ -206,6 +206,7 @@ import {
   type IndexLifecycleService,
 } from './indexing/index-lifecycle-service.ts'
 import { createIndexQueryService, type IndexQueryService } from './indexing/index-query-service.ts'
+import { createNoteListService, type NoteListService } from './indexing/note-list-service.ts'
 import { createNotePathService, type NotePathService } from './indexing/note-path-service.ts'
 import { createSearchService, type SearchService } from './indexing/search-service.ts'
 import { createSuggestionService, type SuggestionService } from './indexing/suggestion-service.ts'
@@ -427,7 +428,7 @@ export interface CoreServices {
    */
   readonly templates: TemplateService
   /**
-   * Row lookups and listings over the index: notes, aliases, tags and visits.
+   * Row lookups over the index's `notes` and `aliases` tables.
    */
   readonly indexQuery: IndexQueryService
   /**
@@ -435,9 +436,13 @@ export interface CoreServices {
    */
   readonly backlinks: BacklinkService
   /**
-   * Full-text search over the notes, with filters.
+   * The palette's full-text search with filters.
    */
   readonly search: SearchService
+  /**
+   * The All Notes list, the recent-notes listing and the tag facets.
+   */
+  readonly noteList: NoteListService
   /**
    * Readable, collision-free paths for note and template titles.
    */
@@ -637,6 +642,7 @@ export const coreServiceFactories = {
   backlinks: createBacklinkService,
   search: createSearchService,
   suggestions: createSuggestionService,
+  noteList: createNoteListService,
   graphStats: createGraphStatsService,
   notePath: createNotePathService,
   indexStore: createIndexStoreService,
@@ -960,6 +966,7 @@ export function composeCoreServices(
   const backlinks = create.backlinks({ database, noteFile, graphSession: lateGraphSession })
   const search = create.search({ database, wikiResolver })
   const suggestions = create.suggestions({ database })
+  const noteList = create.noteList({ database })
   const graphStats = create.graphStats({ database })
   const notePath = create.notePath({ database, noteFile })
   const indexStore = create.indexStore({ ipc, database })
@@ -1150,7 +1157,7 @@ export function composeCoreServices(
   const noteTools = create.noteTools({
     retrieval,
     noteFile,
-    search,
+    noteList,
     dailyNotes,
     assetReferences: createAssetReferences({ database, xArchive }),
     assetPrivacy,
@@ -1331,6 +1338,7 @@ export function composeCoreServices(
     indexQuery,
     backlinks,
     search,
+    noteList,
     notePath,
     noteCreation,
     indexLifecycle,

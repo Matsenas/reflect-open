@@ -9,7 +9,6 @@ import { createSwiftIpcTransport } from '@/services/swift-ipc.ts'
 import { createSwiftLogger } from '@/services/swift-logger.ts'
 import { createTauriIpcTransport } from '@/services/tauri-ipc.ts'
 import { createTauriLogger } from '@/services/tauri-logger.ts'
-import { syncTauriNativeTheme } from '@/services/tauri-native-theme.ts'
 import { createAppGraphServices, createAppServices } from '@reflect/app'
 import {
   createConsoleLogger,
@@ -93,6 +92,3 @@ appServices.exceptionTelemetry.install()
 installUncaughtErrorLogging(window, logger)
 installQueryInvalidation(coreServices, appServices)
 void coreServices.contacts.refresh()
-if (hostKind === 'tauri' && role === 'main') {
-  syncTauriNativeTheme(appServices.theme, logger)
-}

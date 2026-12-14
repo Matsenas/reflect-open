@@ -57,10 +57,10 @@ describe('createTauriWindowHost', () => {
 
   it('addresses events to a webview window', async () => {
     const host = createTauriWindowHost({ logger: createTestLoggerService() })
-    await host.emitTo('note-2', 'window:command', 'note.find')
+    await host.emitTo('note-2', 'menu', 'note.find')
     expect(emitTo).toHaveBeenCalledWith(
       { kind: 'WebviewWindow', label: 'note-2' },
-      'window:command',
+      'menu',
       'note.find',
     )
   })

@@ -1,7 +1,8 @@
 import type { MaybePromise } from '@reflect/utils'
 import type { LoggerService, PlatformFacts } from '@reflect/core'
-import { APP_COMMANDS, type AppCommand, type AppCommandId } from './app-commands.ts'
+import { APP_COMMANDS, type AppCommandId, type Command } from './app-commands.ts'
 import { normalizeBinding } from './keybindings.ts'
+import { objectEntries } from '@ocavue/utils'
 
 /**
  * The fields of a `keydown` event that {@link CommandService.commandForKeyDown} reads.
@@ -30,16 +31,12 @@ export interface CommandService {
   /**
    * Every declared command, in declaration order.
    */
-  list(): readonly AppCommand[]
+  list(): readonly Command[]
   /**
    * Make `handler` the handler of `id` until `signal` aborts.
    */
   handle(id: AppCommandId, handler: CommandHandler, signal: AbortSignal): void
   isHandled(id: AppCommandId): boolean
-  /**
-   * True while the latest active {@link block} stops `id`.
-   */
-  isBlocked(id: AppCommandId): boolean
   /**
    * Run the handler of `id`, if any. Blocks do not apply: a caller that runs
    * a command directly (a button, the palette) owns that decision.
@@ -138,7 +135,7 @@ class CommandServiceImpl implements CommandService {
   readonly #deps: CommandServiceDeps
   readonly #handlers = new Map<AppCommandId, CommandHandler>()
   readonly #blocks: (readonly AppCommandId[])[] = []
-  readonly #commands: readonly AppCommand[] = Object.values(APP_COMMANDS)
+  readonly #commands: readonly Command[]
   /**
    * Normalized binding → command id, for Apple platforms and for the others.
    */
@@ -147,6 +144,10 @@ class CommandServiceImpl implements CommandService {
 
   constructor(deps: CommandServiceDeps) {
     this.#deps = deps
+    this.#commands = objectEntries(APP_COMMANDS).map(([id, declaration]) => ({
+      id,
+      ...declaration,
+    }))
     for (const command of this.#commands) {
       if (command.keybinding) {
         this.#appleBindingToId.set(normalizeBinding(command.keybinding, true), command.id)
@@ -155,7 +156,7 @@ class CommandServiceImpl implements CommandService {
     }
   }
 
-  list(): readonly AppCommand[] {
+  list(): readonly Command[] {
     return this.#commands
   }
 
@@ -182,17 +183,13 @@ class CommandServiceImpl implements CommandService {
     return this.#handlers.has(id)
   }
 
-  isBlocked(id: AppCommandId): boolean {
-    const block = this.#blocks.at(-1)
-    return block !== undefined && !block.includes(id)
-  }
-
   async run(id: AppCommandId): Promise<void> {
     await this.#handlers.get(id)?.()
   }
 
   trigger(id: AppCommandId): boolean {
-    if (this.isBlocked(id)) {
+    const block = this.#blocks.at(-1)
+    if (block !== undefined && !block.includes(id)) {
       return false
     }
     if (!this.#handlers.has(id)) {

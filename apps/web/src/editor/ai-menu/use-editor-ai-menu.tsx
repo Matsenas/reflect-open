@@ -26,7 +26,6 @@ import type { NoteEditorHandle } from '@/editor/note-editor.tsx'
 import { useAiPrompts } from '@/hooks/use-ai-prompts.ts'
 import { useAiProviders } from '@/hooks/use-ai-providers.ts'
 import { useRouterActions } from '@/routing/router.tsx'
-import { useSetting } from '@/providers/settings-provider.tsx'
 import { useCoreServices } from '@/services/services-provider.tsx'
 
 /**
@@ -56,11 +55,6 @@ export interface EditorAiMenuValue {
    * entry point at all.
    */
   onSelectionMenuSearch: SelectionMenuSearchHandler | undefined
-  /**
-   * Whether a selection shows the floating AI button: on in settings and with
-   * an AI provider set up. ⌘⇧J opens the menu either way.
-   */
-  selectionMenuAffordance: boolean
   pendingReplacementActions: ReactNode
   /**
    * Stops the in-flight stream when the preview is accepted or discarded.
@@ -103,7 +97,6 @@ export function useEditorAiMenu({
 }: EditorAiMenuOptions): EditorAiMenuValue {
   const toastController = useToastController()
   const { providers } = useAiProviders()
-  const editorSelectionAiButton = useSetting('editorSelectionAiButton')
   const { selectionTransform } = useCoreServices()
   const { prompts } = useAiPrompts()
   const { navigate } = useRouterActions()
@@ -272,11 +265,5 @@ export function useEditorAiMenu({
     return true
   }, [isPrivate, editorRef])
 
-  return {
-    onSelectionMenuSearch,
-    selectionMenuAffordance: editorSelectionAiButton && providers.length > 0,
-    pendingReplacementActions,
-    onPendingReplacementResolve,
-    openMenu,
-  }
+  return { onSelectionMenuSearch, pendingReplacementActions, onPendingReplacementResolve, openMenu }
 }

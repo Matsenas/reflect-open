@@ -191,6 +191,7 @@ export {
 export { type BacklinkService } from './indexing/backlink-service.ts'
 export { createSearchService, type SearchService } from './indexing/search-service.ts'
 export { createSuggestionService, type SuggestionService } from './indexing/suggestion-service.ts'
+export { type NoteListService } from './indexing/note-list-service.ts'
 export {
   type IndexFileProgress,
   type IndexLifecycleProgress,
@@ -234,7 +235,6 @@ export {
   type GraphImportSummary,
   type WindowBootstrap,
 } from './graph/schemas.ts'
-export { type WindowEventName, type WindowEvents } from '@reflect/types'
 export { type EmbedMediaService } from './embeds/embed-media-service.ts'
 
 export {
@@ -369,6 +369,14 @@ export {
   DEFAULT_OPENAI_COMPATIBLE_BASE_URL,
   isPlainHttpRemoteBaseUrl,
 } from './ai/openai-compatible.ts'
+export {
+  OPENAI_REGIONS,
+  OPENAI_REGION_LABELS,
+  openAiBaseUrl,
+  openAiRegionLabel,
+  openAiRegionSchema,
+  type OpenAiRegion,
+} from './ai/openai-region.ts'
 export { isHttpBaseUrl } from './lib/http-url.ts'
 
 export {
@@ -458,7 +466,6 @@ export {
   CLAIM_TIER,
   encodeTaskBreadcrumbs,
   aliasHint,
-  markHighlight,
   parseHighlights,
   parseSearchQuery,
   type ParsedSearchQuery,

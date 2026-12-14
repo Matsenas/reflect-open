@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button.tsx'
 import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from '@/mobile/scroll-drawer.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { useFrozen } from '@/lib/use-frozen.ts'
-import { useSetting } from '@/providers/settings-provider.tsx'
+import { useDateFormat } from '@/providers/settings-provider.tsx'
 import { useAppServices } from '@/services/services-provider.tsx'
 import { UPDATED_PRESETS, type UpdatedFilter } from '@reflect/core'
 import { updatedRangeFilter } from '@reflect/app'
@@ -26,8 +26,8 @@ export function UpdatedFilterDrawer({
   current,
   onApply,
 }: UpdatedFilterDrawerProps): ReactElement {
-  const dateFormat = useSetting('dateFormat')
-  const { allNotesSearch } = useAppServices()
+  const dateFormat = useDateFormat()
+  const { paletteSearch } = useAppServices()
   const [fromIso, setFromIso] = useState('')
   const [toIso, setToIso] = useState('')
   // The last open range and filter, so the exit animation keeps its content.
@@ -61,7 +61,7 @@ export function UpdatedFilterDrawer({
               <button
                 key={preset}
                 type="button"
-                onClick={() => apply(allNotesSearch.updatedPresetFilter(preset))}
+                onClick={() => apply(paletteSearch.updatedPresetFilter(preset))}
                 className="flex h-12 w-full items-center border-b border-border text-left text-base"
               >
                 <span className="min-w-0 flex-1">{label}</span>

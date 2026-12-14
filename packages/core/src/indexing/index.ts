@@ -23,6 +23,7 @@ export {
 export { type DailyNotesRange } from '../daily/daily-note-service.ts'
 export { type WikiLinkSuggestionResult } from './queries-shared.ts'
 
+export { type NoteListOptions, type RecentNotesOptions } from './note-list-service.ts'
 export {
   aliasHint,
   rankWikiSuggestions,
@@ -34,13 +35,7 @@ export {
 } from './suggest.ts'
 export type { DateSuggestion, DateSuggestionContext } from './date-suggestion-types.ts'
 export { generateDateSuggestions } from './date-suggestions.ts'
-export {
-  markHighlight,
-  parseHighlights,
-  HIGHLIGHT_START,
-  HIGHLIGHT_END,
-  type HighlightSegment,
-} from './search.ts'
+export { parseHighlights, HIGHLIGHT_START, HIGHLIGHT_END, type HighlightSegment } from './search.ts'
 export { previewSnippet } from './snippet.ts'
 export {
   blockContextAt,

@@ -13,6 +13,7 @@ import type { AiCredentialService, AiKeyReader } from './ai-credential-service.t
 import type { AiKeyValidationService } from './ai-key-validation-service.ts'
 import { pickAudioMemoEnrichmentConfig } from './transcript-enrichment-service.ts'
 import { chatModelOptions, resolveChatModel, type ChatModelOption } from './chat/model-options.ts'
+import type { OpenAiRegion } from './openai-region.ts'
 import { aiProvider, aiProviderRequiresApiKey } from './provider-catalog.ts'
 import {
   apiKeyHint,
@@ -35,6 +36,10 @@ export interface NewAiProvider {
   provider: ApiKeyAiProviderId
   model: string
   baseUrl?: string | undefined
+  /**
+   * OpenAI only: the project's data-residency region (absent = global).
+   */
+  openAiRegion?: OpenAiRegion | undefined
   apiKey: string
   isDefault: boolean
 }
@@ -89,6 +94,10 @@ export interface AiProviderConfigService extends Store<AiProvidersState> {
    * Set the model of the entry with `id`. A blank model is ignored.
    */
   setDefaultModel(id: string, model: string): void
+  /**
+   * Change the data-residency region of an OpenAI entry; `undefined` is global.
+   */
+  setOpenAiRegion(id: string, region: OpenAiRegion | undefined): void
   /**
    * Check a draft before {@link AiProviderConfigService.add}: a required key
    * must be present, an OpenAI-compatible entry needs an http(s) base URL,
@@ -173,12 +182,20 @@ class AiProviderConfigServiceImpl implements AiProviderConfigService {
               baseUrl: normalizeOpenAICompatibleBaseUrl(draft.baseUrl ?? ''),
               keyHint: apiKeyHint(apiKey),
             }
-          : {
-              id,
-              provider: draft.provider,
-              model: draft.model,
-              keyHint: apiKeyHint(apiKey),
-            }
+          : draft.provider === 'openai' && draft.openAiRegion !== undefined
+            ? {
+                id,
+                provider: draft.provider,
+                model: draft.model,
+                region: draft.openAiRegion,
+                keyHint: apiKeyHint(apiKey),
+              }
+            : {
+                id,
+                provider: draft.provider,
+                model: draft.model,
+                keyHint: apiKeyHint(apiKey),
+              }
       const next = withAiProviderAdded(
         { providers: current.aiProviders, defaultProviderId: current.defaultAiProviderId },
         entry,
@@ -222,6 +239,23 @@ class AiProviderConfigServiceImpl implements AiProviderConfigService {
     }))
   }
 
+  setOpenAiRegion(id: string, region: OpenAiRegion | undefined): void {
+    this.#deps.settings.updateWith((current) => ({
+      aiProviders: current.aiProviders.map((provider) => {
+        if (provider.id !== id || provider.provider !== 'openai') {
+          return provider
+        }
+        return {
+          id: provider.id,
+          provider: provider.provider,
+          model: provider.model,
+          keyHint: provider.keyHint,
+          ...(region === undefined ? {} : { region }),
+        }
+      }),
+    }))
+  }
+
   async checkDraft(
     draft: NewAiProvider,
     options: { unverified: boolean },
@@ -247,6 +281,7 @@ class AiProviderConfigServiceImpl implements AiProviderConfigService {
         provider: draft.provider,
         apiKey,
         baseUrl,
+        openAiRegion: draft.openAiRegion,
       })
       if (validation === 'invalid') {
         return {

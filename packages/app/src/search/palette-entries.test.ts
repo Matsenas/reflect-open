@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AppCommand } from '../commands/app-commands.ts'
+import type { Command } from '../commands/app-commands.ts'
 import type { WikiSuggestion } from '@reflect/core'
 import { buildPaletteSections, type PaletteHit } from './palette-entries.ts'
 
@@ -14,17 +14,17 @@ function hit(
 ): PaletteHit {
   return { path, title, snippet, dailyDate }
 }
-const COMMANDS: AppCommand[] = [
-  { id: 'nav.today', title: 'Go to Today', target: 'main-window', keywords: ['daily'] },
-  { id: 'theme.toggle', title: 'Toggle Theme', target: 'main-window', keywords: ['dark'] },
+const COMMANDS: Command[] = [
+  { id: 'nav.today', title: 'Go to Today', keywords: ['daily'] },
+  { id: 'theme.toggle', title: 'Toggle Theme', keywords: ['dark'] },
 ]
 
 function sections(
-  overrides: Partial<Parameters<typeof buildPaletteSections<AppCommand>>[0]> & {
+  overrides: Partial<Parameters<typeof buildPaletteSections<Command>>[0]> & {
     query: string
   },
 ) {
-  return buildPaletteSections<AppCommand>({
+  return buildPaletteSections<Command>({
     dataQuery: overrides.query,
     suggestions: [],
     hits: [],

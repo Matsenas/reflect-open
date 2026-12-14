@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { sha256Hex, sha256HexSync } from './sha256.ts'
-
-const E_ACUTE = '\u{E9}'
-const GRINNING_FACE = '\u{1F600}'
-
 describe('sha256Hex', () => {
   it('returns lowercase hex SHA-256', async () => {
     await expect(sha256Hex('abc')).resolves.toBe(
@@ -22,7 +18,7 @@ describe('sha256Hex', () => {
   })
 
   it('hashes UTF-8 bytes', async () => {
-    await expect(sha256Hex(E_ACUTE)).resolves.toBe(
+    await expect(sha256Hex('\u{E9}')).resolves.toBe(
       '4a99557e4033c3539de2eb65472017cad5f9557f7a0625a09f1c3f6e2ba69c4c',
     )
   })
@@ -38,7 +34,7 @@ describe('sha256HexSync', () => {
   it.each([
     '',
     'abc',
-    `+ [ ] caf${E_ACUTE} ${GRINNING_FACE}\n`,
+    '+ [ ] caf\u{E9} \u{1F600}\n',
     'a'.repeat(55),
     'a'.repeat(56),
     'a'.repeat(200),

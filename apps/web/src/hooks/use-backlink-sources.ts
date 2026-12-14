@@ -8,7 +8,6 @@ import { useGraphInfo } from '@/providers/graph-provider.tsx'
 import { useCoreServices } from '@/services/services-provider.tsx'
 
 const BACKLINK_SOURCES_PER_PAGE = 10
-const CONTEXT_KEY_SEPARATOR = '\u{0}'
 
 export interface BacklinkSources {
   /**
@@ -47,7 +46,7 @@ function groupLoadedBacklinks(pages: readonly BacklinkContextPage[]): BacklinkSo
   for (const page of pages) {
     for (const context of page.contexts) {
       if (context.snippet !== '') {
-        const key = `${context.sourcePath}${CONTEXT_KEY_SEPARATOR}${context.snippet}`
+        const key = `${context.sourcePath}\u{0}${context.snippet}`
         if (seenContexts.has(key)) {
           continue
         }

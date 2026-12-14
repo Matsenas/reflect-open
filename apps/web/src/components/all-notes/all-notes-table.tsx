@@ -1,10 +1,9 @@
-import type { FilteredSearchHit } from '@reflect/core'
-import { useCallback, type MouseEvent, type ReactElement, type RefObject } from 'react'
+import type { NoteListEntry } from '@reflect/types'
+import { useCallback, useEffect, useRef, type MouseEvent, type ReactElement } from 'react'
 import { Virtualizer, type VirtualizerHandle } from 'virtua'
 import type { ListSelection } from '@/lib/selection/use-list-selection.ts'
 import { cn } from '@/lib/utils.ts'
 import type { ModClickEvent } from '@/hooks/use-note-link-navigation.ts'
-import { useSetting } from '@/providers/settings-provider.tsx'
 import { ALL_NOTES_GRID, ALL_NOTES_ROW_HEIGHT_PX, AllNotesRow } from './all-notes-row.tsx'
 
 /**
@@ -12,43 +11,26 @@ import { ALL_NOTES_GRID, ALL_NOTES_ROW_HEIGHT_PX, AllNotesRow } from './all-note
  */
 const HEADER_HEIGHT_PX = 38
 
-/**
- * Scrolls row `index` of the table into view, below the sticky header. Only
- * the virtualizer reaches an off-screen row, which is not in the DOM.
- */
-export function scrollRowIntoView(virtualizer: VirtualizerHandle | null, index: number): void {
-  if (virtualizer === null || index < 0) {
-    return
-  }
-  // Item offsets exclude the header, and the sticky header covers the top
-  // of the viewport.
-  const top = virtualizer.getItemOffset(index)
-  const bottom = HEADER_HEIGHT_PX + top + virtualizer.getItemSize(index)
-  if (top < virtualizer.scrollOffset) {
-    virtualizer.scrollToIndex(index, { align: 'start', offset: -HEADER_HEIGHT_PX })
-  } else if (bottom > virtualizer.scrollOffset + virtualizer.viewportSize) {
-    virtualizer.scrollToIndex(index, { align: 'end' })
-  }
-}
-
 interface AllNotesTableProps {
   /**
    * `undefined` while the index query settles (renders nothing, not "empty").
    */
-  notes: readonly FilteredSearchHit[] | undefined
+  notes: readonly NoteListEntry[] | undefined
   /**
-   * What the table says when it has no rows.
+   * The active tag filter; words the empty state.
    */
-  emptyMessage: string
+  tag: string | null
   /**
    * The shared row selection (click/keyboard); rows read their selected state from it.
    */
   selection: ListSelection
   onOpen: (path: string, event?: ModClickEvent) => void
   /**
-   * The list's virtualizer, for {@link scrollRowIntoView}.
+   * Hand the screen a way to scroll a row index into view, a virtualized
+   * off-screen row isn't in the DOM, so the keyboard nav can't `scrollIntoView`
+   * it; only the virtualizer's own `scrollToIndex` reaches an unmounted row.
    */
-  virtualizerRef: RefObject<VirtualizerHandle | null>
+  registerScrollToIndex: (scrollToIndex: (index: number) => void) => void
 }
 
 /**
@@ -62,14 +44,14 @@ interface AllNotesTableProps {
  */
 export function AllNotesTable({
   notes,
-  emptyMessage,
+  tag,
   selection,
   onOpen,
-  virtualizerRef,
+  registerScrollToIndex,
 }: AllNotesTableProps): ReactElement | null {
+  const rows = notes ?? []
   const { clickSelect, isSelected } = selection
-  const dateFormat = useSetting('dateFormat')
-  const timeFormat = useSetting('timeFormat')
+  const virtualizerRef = useRef<VirtualizerHandle>(null)
   const handleToggle = useCallback(
     (path: string, event: Pick<MouseEvent, 'shiftKey'>) => {
       clickSelect(
@@ -81,6 +63,24 @@ export function AllNotesTable({
     },
     [clickSelect],
   )
+
+  useEffect(() => {
+    registerScrollToIndex((index) => {
+      const virtualizer = virtualizerRef.current
+      if (virtualizer === null || index < 0) {
+        return
+      }
+      // Item offsets exclude the header, and the sticky header covers the top
+      // of the viewport.
+      const top = virtualizer.getItemOffset(index)
+      const bottom = HEADER_HEIGHT_PX + top + virtualizer.getItemSize(index)
+      if (top < virtualizer.scrollOffset) {
+        virtualizer.scrollToIndex(index, { align: 'start', offset: -HEADER_HEIGHT_PX })
+      } else if (bottom > virtualizer.scrollOffset + virtualizer.viewportSize) {
+        virtualizer.scrollToIndex(index, { align: 'end' })
+      }
+    })
+  }, [registerScrollToIndex])
 
   if (notes === undefined) {
     return null
@@ -100,13 +100,15 @@ export function AllNotesTable({
         <span className="text-right">Updated</span>
       </div>
       {notes.length === 0 ? (
-        <p className="py-8 pl-12 pr-7 text-sm text-text-muted">{emptyMessage}</p>
+        <p className="py-8 pl-12 pr-7 text-sm text-text-muted">
+          {tag === null ? 'No notes yet.' : `No notes tagged #${tag}.`}
+        </p>
       ) : (
         <Virtualizer
           ref={virtualizerRef}
           as="ul"
           item="li"
-          data={notes}
+          data={rows}
           itemSize={ALL_NOTES_ROW_HEIGHT_PX}
           bufferSize={10 * ALL_NOTES_ROW_HEIGHT_PX}
           startMargin={HEADER_HEIGHT_PX}
@@ -119,8 +121,6 @@ export function AllNotesTable({
               onSelect={clickSelect}
               onToggle={handleToggle}
               onOpen={onOpen}
-              dateFormat={dateFormat}
-              timeFormat={timeFormat}
             />
           )}
         </Virtualizer>

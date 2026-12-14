@@ -11,6 +11,7 @@ import { chatGptMiddleware } from './chatgpt/chatgpt-middleware.ts'
 import { anthropicDirectBrowserAccessHeaders } from './anthropic-headers.ts'
 import { APP_REVIEW_STUB_KEY, createDemoModel } from './app-review-demo.ts'
 import { OPENAI_COMPATIBLE_PROVIDER_ID } from './openai-compatible.ts'
+import { openAiBaseUrl } from './openai-region.ts'
 import { OPENROUTER_BASE_URL, openRouterAttributionHeaders } from './openrouter.ts'
 
 /**
@@ -92,7 +93,9 @@ class LanguageModelServiceImpl implements LanguageModelService {
           import('@reflect/modules/ai'),
         ])
         return wrapLanguageModel({
-          model: createOpenAI({ apiKey, fetch: fetchFn })(config.model),
+          model: createOpenAI({ apiKey, fetch: fetchFn, baseURL: openAiBaseUrl(config.region) })(
+            config.model,
+          ),
           middleware: openAiStoreDisabled,
         })
       }
