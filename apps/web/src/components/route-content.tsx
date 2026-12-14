@@ -20,6 +20,10 @@ const TasksScreen = lazy(async () => {
   const { TasksScreen } = await import('@/components/tasks/tasks-screen.tsx')
   return { default: TasksScreen }
 })
+const TaskPlannerScreen = lazy(async () => {
+  const { TaskPlannerScreen } = await import('@/features/task-planner/task-planner-screen.tsx')
+  return { default: TaskPlannerScreen }
+})
 
 /**
  * The route → view mapping: the single place a {@link Route} kind
@@ -50,6 +54,8 @@ function RouteContentBody(): ReactElement {
       // Its virtualized list owns the scroll container and the scroll memory,
       // so no ScrollRestored wrapper.
       return <TasksScreen />
+    case 'planner':
+      return <TaskPlannerScreen />
     case 'chat':
       // Owns its scroll container (the message list pins to the bottom while
       // streaming), so no ScrollRestored wrapper, same shape as All Notes.
