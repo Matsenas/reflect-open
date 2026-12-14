@@ -16,15 +16,8 @@ import { SettingsSection } from './section.tsx'
  * of a ChatGPT sign-in. The list shows which is the app-wide default.
  */
 export function AiProvidersSection(): ReactElement {
-  const {
-    providers,
-    defaultProvider,
-    addProvider,
-    removeProvider,
-    makeDefault,
-    setDefaultModel,
-    setOpenAiRegion,
-  } = useAiProviders()
+  const { providers, defaultProvider, addProvider, removeProvider, makeDefault, setDefaultModel } =
+    useAiProviders()
   const [adding, setAdding] = useState(false)
   const [connecting, setConnecting] = useState(false)
   const hasChatGpt = providers.some((config) => config.provider === 'chatgpt')
@@ -54,7 +47,6 @@ export function AiProvidersSection(): ReactElement {
               isDefault={config.id === defaultProvider?.id}
               onMakeDefault={makeDefault}
               onSetDefaultModel={setDefaultModel}
-              onSetOpenAiRegion={setOpenAiRegion}
               onRemove={removeProvider}
             />
           )

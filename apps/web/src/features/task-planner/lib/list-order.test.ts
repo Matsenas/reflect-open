@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { makeOpenTask } from '@reflect/core/testing'
-import { listOrderSignature, placeInListOrder, sortByListOrder } from './list-order.ts'
+import {
+  SIGNATURE_SEPARATOR,
+  listOrderSignature,
+  placeInListOrder,
+  sortByListOrder,
+} from './list-order.ts'
 import { buildPlannerTasks, type PlannerTask } from './planner-task.ts'
 
 function tasks(...titles: string[]): PlannerTask[] {
@@ -30,7 +35,10 @@ describe('list order', () => {
   it('places a moved todo at the drop index and keeps other lists’ entries', () => {
     const [one, two, three, other] = tasks('one', 'two', 'three', 'other')
     const live = new Set([one!, two!, three!, other!].map(listOrderSignature))
-    const stored = [listOrderSignature(other!), 'notes/gone.md\u{0}gone\u{0}0']
+    const stored = [
+      listOrderSignature(other!),
+      ['notes/gone.md', 'gone', '0'].join(SIGNATURE_SEPARATOR),
+    ]
 
     const order = placeInListOrder(stored, [one!, two!, three!], three!, 0, live)
 

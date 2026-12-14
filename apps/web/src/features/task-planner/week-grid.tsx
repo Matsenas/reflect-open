@@ -13,7 +13,7 @@ import { addDaysToIsoDate, formatDate } from '@reflect/utils'
 import { useCalendarChangeInvalidation } from '@/lib/use-calendar.ts'
 import { InlineAlert } from '@/components/inline-alert.tsx'
 import { cn } from '@/lib/utils.ts'
-import { useCalendarEnabled, useTimeFormat } from '@/providers/settings-provider.tsx'
+import { useSetting } from '@/providers/settings-provider.tsx'
 import { useDefaultCalendarColor, useGoogleEvents } from '../google-calendar/use-google-calendar.ts'
 import { AllDayLane } from './all-day-lane.tsx'
 import { DayColumn } from './day-column.tsx'
@@ -168,8 +168,8 @@ export function WeekGrid({
   onOpen,
   onResize,
 }: WeekGridProps): ReactElement {
-  const timeFormat = useTimeFormat()
-  useCalendarChangeInvalidation(useCalendarEnabled())
+  const timeFormat = useSetting('timeFormat')
+  useCalendarChangeInvalidation(useSetting('calendarEnabled'))
   const [range, setRange] = useState(() => rangeAround(initialWeek))
   const days = useMemo(() => {
     return Array.from({ length: range.weeks * 7 }, (_, index) => {

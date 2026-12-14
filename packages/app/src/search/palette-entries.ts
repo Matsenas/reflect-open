@@ -1,9 +1,11 @@
-import type { Command } from '../commands/app-commands.ts'
+import type { AppCommand } from '../commands/app-commands.ts'
 import {
   aliasHint,
   dailyPath,
+  dateFromDailyPath,
   parseSearchQuery,
   type FilteredSearchHit,
+  type RetrievalHit,
   type WikiSuggestion,
 } from '@reflect/core'
 
@@ -12,6 +14,20 @@ import {
  * not fabricate list-only fields (preview, mtime) it has no values for.
  */
 export type PaletteHit = Pick<FilteredSearchHit, 'path' | 'title' | 'dailyDate' | 'snippet'>
+
+/**
+ * A retrieval hit in the shape of a search hit. Semantic chunk text rides in
+ * the snippet slot, and the path gives the daily date that retrieval hits do
+ * not carry.
+ */
+export function paletteHitFor(hit: RetrievalHit): PaletteHit {
+  return {
+    path: hit.path,
+    title: hit.title,
+    dailyDate: dateFromDailyPath(hit.path),
+    snippet: hit.snippet === '' ? null : hit.snippet,
+  }
+}
 
 /**
  * Assembly of the palette's sections (Plan 08): merges title suggestions,
@@ -42,15 +58,15 @@ export interface NoteEntry {
 /**
  * What the palette reads off a command to match it against the query.
  */
-export type PaletteCommand = Pick<Command, 'title' | 'keywords'>
+export type PaletteCommand = Pick<AppCommand, 'title' | 'keywords'>
 
-export interface PaletteSections<AppCommand extends PaletteCommand = PaletteCommand> {
+export interface PaletteSections<TCommand extends PaletteCommand = PaletteCommand> {
   /**
    * `>` prefix: the query (sans prefix) filters commands only.
    */
   commandsOnly: boolean
   notes: NoteEntry[]
-  commands: AppCommand[]
+  commands: TCommand[]
 }
 
 const NOTE_CAP = 12
@@ -64,7 +80,7 @@ function matchesCommand(command: PaletteCommand, query: string): boolean {
     .every((term) => haystack.includes(term))
 }
 
-export function buildPaletteSections<AppCommand extends PaletteCommand>(options: {
+export function buildPaletteSections<TCommand extends PaletteCommand>(options: {
   query: string
   /**
    * The query the data arrays actually answer (the deferred value).
@@ -79,8 +95,8 @@ export function buildPaletteSections<AppCommand extends PaletteCommand>(options:
    * True when the data query carried filter tokens (describes `hits`).
    */
   filtered: boolean
-  commands: AppCommand[]
-}): PaletteSections<AppCommand> {
+  commands: TCommand[]
+}): PaletteSections<TCommand> {
   const { commands, filtered } = options
   const query = options.query.trim()
   // The **live** query decides the palette's mode; the deferred data only

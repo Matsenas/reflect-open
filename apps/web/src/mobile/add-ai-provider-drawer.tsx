@@ -7,10 +7,8 @@ import {
   isPlainHttpRemoteBaseUrl,
   type ApiKeyAiProviderId,
   type NewAiProvider,
-  type OpenAiRegion,
 } from '@reflect/core'
 import { InlineAlert } from '@/components/inline-alert.tsx'
-import { OpenAiRegionSelect } from '@/components/settings/openai-region-select.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Drawer, DrawerBody, DrawerContent, DrawerTitle } from '@/mobile/scroll-drawer.tsx'
 import { Input } from '@/components/ui/input.tsx'
@@ -70,7 +68,6 @@ function AddAiProviderSheet({
   const [providerId, setProviderId] = useState<ApiKeyAiProviderId>(API_KEY_AI_PROVIDERS[0].id)
   const [model, setModel] = useState(API_KEY_AI_PROVIDERS[0].models[0].id)
   const [baseUrl, setBaseUrl] = useState('')
-  const [openAiRegion, setOpenAiRegion] = useState<OpenAiRegion | undefined>(undefined)
   const [apiKey, setApiKey] = useState('')
   const [isDefault, setIsDefault] = useState(false)
   const [consented, setConsented] = useState(false)
@@ -85,9 +82,7 @@ function AddAiProviderSheet({
   const apiKeyRequired = aiProviderRequiresApiKey(provider.id)
 
   const submitDraft = async (): Promise<void> => {
-    await run(() => {
-      return submit({ provider: providerId, model, baseUrl, openAiRegion, apiKey, isDefault })
-    })
+    await run(() => submit({ provider: providerId, model, baseUrl, apiKey, isDefault }))
   }
 
   const submitDisabled =
@@ -122,7 +117,6 @@ function AddAiProviderSheet({
               setProviderId(next.id)
               setModel(next.models[0].id)
               setBaseUrl(next.id === 'openai-compatible' ? DEFAULT_OPENAI_COMPATIBLE_BASE_URL : '')
-              setOpenAiRegion(undefined)
               setConsented(false)
               resetUnverified()
             }}
@@ -182,19 +176,6 @@ function AddAiProviderSheet({
             </Select>
           )}
         </div>
-
-        {provider.id === 'openai' ? (
-          <div className="flex flex-col gap-1">
-            <span className={FIELD_LABEL_CLASS}>Data residency</span>
-            <OpenAiRegionSelect
-              value={openAiRegion}
-              onChange={(region) => {
-                setOpenAiRegion(region)
-                resetUnverified()
-              }}
-            />
-          </div>
-        ) : null}
 
         {isOpenAICompatible ? (
           <label className="flex flex-col gap-1">

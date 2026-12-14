@@ -5,7 +5,7 @@ import { formatShortDate, getUserWeekStart } from '@reflect/core'
 import { routeForPath } from '@reflect/app'
 import { useNoteLinkNavigation } from '@/hooks/use-note-link-navigation.ts'
 import { useToday } from '@/lib/use-today.ts'
-import { useDateFormat, useTimeFormat, useWeekStartDay } from '@/providers/settings-provider.tsx'
+import { useSetting } from '@/providers/settings-provider.tsx'
 import { useCoreServices } from '@/services/services-provider.tsx'
 import { useStore } from '@/lib/use-store.ts'
 import { listOrderSignature, placeInListOrder, sortByListOrder } from './lib/list-order.ts'
@@ -72,9 +72,9 @@ function hasModifier(event: { metaKey: boolean; ctrlKey: boolean; shiftKey: bool
 
 export function TaskPlannerScreen(): ReactElement {
   const { tasks: taskService, clock } = useCoreServices()
-  const weekStartDay = useWeekStartDay()
-  const dateFormat = useDateFormat()
-  const timeFormat = useTimeFormat()
+  const weekStartDay = useSetting('weekStartDay')
+  const dateFormat = useSetting('dateFormat')
+  const timeFormat = useSetting('timeFormat')
   const today = useToday()
   const navigateNoteLink = useNoteLinkNavigation()
   const rootRef = useRef<HTMLDivElement>(null)

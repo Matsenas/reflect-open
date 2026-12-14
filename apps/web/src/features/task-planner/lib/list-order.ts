@@ -8,12 +8,15 @@ import type { PlannerTask } from './planner-task.ts'
  */
 export const plannerListOrderSchema = z.array(z.string()).catch([])
 
+/** Separates the parts of a signature; it never appears in a path or a title. */
+export const SIGNATURE_SEPARATOR = '\u{0}'
+
 /**
  * A todo's identity across runs of the app: its note, its title, and which of
  * the note's identical lines it is. A renamed todo loses its place.
  */
 export function listOrderSignature(item: PlannerTask): string {
-  return `${item.task.notePath}\u{0}${item.title}\u{0}${item.occurrence}`
+  return [item.task.notePath, item.title, item.occurrence].join(SIGNATURE_SEPARATOR)
 }
 
 /**

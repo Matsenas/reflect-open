@@ -9,6 +9,7 @@ describe('settingsSchema', () => {
       editorDefaultBullet: true,
       editorBulletAfterHeading: true,
       editorSmoothCaretAnimation: true,
+      editorSelectionAiButton: true,
       editorTextSize: 'small',
       editorFullWidth: false,
       sidebarWidth: 260,
@@ -43,6 +44,7 @@ describe('settingsSchema', () => {
     expect(DEFAULT_SETTINGS.editorDefaultBullet).toBe(true)
     expect(DEFAULT_SETTINGS.editorBulletAfterHeading).toBe(true)
     expect(DEFAULT_SETTINGS.editorSmoothCaretAnimation).toBe(true)
+    expect(DEFAULT_SETTINGS.editorSelectionAiButton).toBe(true)
     expect(DEFAULT_SETTINGS.editorTextSize).toBe('small')
     expect(DEFAULT_SETTINGS.editorFullWidth).toBe(false)
     expect(DEFAULT_SETTINGS.sidebarWidth).toBe(260)
@@ -93,6 +95,9 @@ describe('settingsSchema', () => {
     expect(
       settingsSchema.parse({ editorSmoothCaretAnimation: true }).editorSmoothCaretAnimation,
     ).toBe(true)
+    expect(settingsSchema.parse({ editorSelectionAiButton: false }).editorSelectionAiButton).toBe(
+      false,
+    )
     expect(settingsSchema.parse({ editorTextSize: 'small' }).editorTextSize).toBe('small')
     expect(settingsSchema.parse({ editorTextSize: 'medium' }).editorTextSize).toBe('medium')
     expect(settingsSchema.parse({ editorTextSize: 'large' }).editorTextSize).toBe('large')
@@ -191,6 +196,9 @@ describe('settingsSchema', () => {
     expect(settingsSchema.parse({ editorSmoothCaretAnimation: 0 }).editorSmoothCaretAnimation).toBe(
       true,
     )
+    expect(settingsSchema.parse({ editorSelectionAiButton: 'no' }).editorSelectionAiButton).toBe(
+      true,
+    )
     expect(settingsSchema.parse({ editorTextSize: 'huge' }).editorTextSize).toBe('small')
     expect(settingsSchema.parse({ editorTextSize: 3 }).editorTextSize).toBe('small')
     expect(settingsSchema.parse({ editorFullWidth: 'yes' }).editorFullWidth).toBe(false)
@@ -253,6 +261,7 @@ describe('settingsSchema', () => {
       editorDefaultBullet: true,
       editorBulletAfterHeading: true,
       editorSmoothCaretAnimation: true,
+      editorSelectionAiButton: true,
       editorTextSize: 'small',
       editorFullWidth: false,
       sidebarWidth: 260,
@@ -337,26 +346,6 @@ describe('settingsSchema', () => {
       expect(settingsSchema.parse({ aiProviders: [entry] }).aiProviders).toEqual([
         { ...entry, baseUrl: 'http://localhost:1234/v1' },
       ])
-    })
-
-    it('keeps an OpenAI data-residency region and degrades an unknown one to global', () => {
-      const regional = {
-        id: 'eu1',
-        provider: 'openai',
-        model: 'gpt-6.1-sol',
-        keyHint: '',
-        region: 'eu',
-      }
-      const unknown = {
-        id: 'x1',
-        provider: 'openai',
-        model: 'gpt-6.1-sol',
-        keyHint: '',
-        region: 'mars',
-      }
-      const parsed = settingsSchema.parse({ aiProviders: [regional, unknown] }).aiProviders
-      expect(parsed[0]).toEqual(regional)
-      expect(parsed[1]).toEqual({ ...unknown, region: undefined })
     })
 
     it('defaults the per-entry display fields', () => {
