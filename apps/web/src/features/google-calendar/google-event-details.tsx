@@ -36,7 +36,7 @@ import { Popover, PopoverContent } from '@/components/ui/popover.tsx'
 import { Spinner } from '@/components/ui/spinner.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
 import { cn } from '@/lib/utils.ts'
-import { useTimeFormat } from '@/providers/settings-provider.tsx'
+import { useSetting } from '@/providers/settings-provider.tsx'
 import { useAppServices } from '@/services/services-provider.tsx'
 import { formatMinutes } from '../task-planner/lib/week-layout.ts'
 import {
@@ -263,7 +263,7 @@ function EventEditor({ ref, event, task, details, onClose }: EditorProps): React
   // The account the event was read through, which organises a new guest list.
   const email = event.account.includes('@') ? event.account : null
   const { opener } = useAppServices()
-  const timeFormat = useTimeFormat()
+  const timeFormat = useSetting('timeFormat')
   const [original] = useState(() => draftFromDetails(details))
   const [draft, setDraft] = useState(original)
   const [guestInput, setGuestInput] = useState('')

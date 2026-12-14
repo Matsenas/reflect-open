@@ -25,7 +25,7 @@ import { MOD_KEY } from '@/test-utils/mod-key.ts'
 import { renderInApp } from '@/test-utils/render-in-app.tsx'
 import { CommandPalette } from './command-palette.tsx'
 import { PaletteProvider, usePalette } from './palette-provider.tsx'
-import { noop, objectEntries } from '@ocavue/utils'
+import { noop } from '@ocavue/utils'
 
 // The palette runs on the real `PaletteSearchService` of the test app
 // services; each test scripts the index reads below it.
@@ -70,6 +70,8 @@ function hit(fields: {
     preview: '',
     mtime: 0,
     isPinned: false,
+    isPrivate: false,
+    tags: [],
   }
 }
 
@@ -116,7 +118,7 @@ async function renderPalette(query: string, handlers?: Partial<Record<AppCommand
     window: createTestWindowService({ openNoteWindow }),
   })
   const commandHandlers = new AbortController()
-  for (const [id] of objectEntries(APP_COMMANDS)) {
+  for (const { id } of Object.values(APP_COMMANDS)) {
     appLayer.commands.handle(id, handlers?.[id] ?? noop, commandHandlers.signal)
   }
   const view = await renderInApp(
@@ -178,7 +180,7 @@ describe('CommandPalette', () => {
   it('leaves the note on screen out of the recent notes', async () => {
     suggestWikiTargets.mockResolvedValue([])
     const { view, core, appLayer } = await renderPalette('')
-    const listVisitedNotes = vi.spyOn(core.noteList, 'listVisitedNotes')
+    const listVisitedNotes = vi.spyOn(core.indexQuery, 'listVisitedNotes')
     listVisitedNotes.mockResolvedValue([
       { path: 'notes/a.md', title: 'Note A' },
       { path: 'notes/b.md', title: 'Note B' },
