@@ -214,7 +214,8 @@ export function usePlannerDrag(
    */
   pageCalendar: (direction: -1 | 0 | 1) => void,
 ): PlannerDrag {
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
+  const pointerSensor = useSensor(PointerSensor, { activationConstraint: { distance: 4 } })
+  const sensors = useSensors(pointerSensor)
   const columnsRef = useRef(new Map<string, HTMLElement>())
   const [active, setActive] = useState<PlannerTask | null>(null)
   const [activeSource, setActiveSource] = useState<DragSource | null>(null)

@@ -169,7 +169,8 @@ export function WeekGrid({
   onResize,
 }: WeekGridProps): ReactElement {
   const timeFormat = useSetting('timeFormat')
-  useCalendarChangeInvalidation(useSetting('calendarEnabled'))
+  const calendarEnabled = useSetting('calendarEnabled')
+  useCalendarChangeInvalidation(calendarEnabled)
   const [range, setRange] = useState(() => rangeAround(initialWeek))
   const days = useMemo(() => {
     return Array.from({ length: range.weeks * 7 }, (_, index) => {
