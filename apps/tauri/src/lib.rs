@@ -18,6 +18,7 @@ mod fs;
 mod host;
 mod logging;
 mod menu;
+mod oauth_loopback;
 mod quit;
 mod skill;
 #[cfg(target_os = "macos")]
@@ -264,10 +265,19 @@ pub fn run() {
         .invoke_handler({
             let desktop_commands: fn(tauri::ipc::Invoke) -> bool =
                 reflect_types::commands!(desktop_handler);
+            // The fork's Google sign-in listener (FORK.md), kept out of the
+            // shared command table.
+            let fork_commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+                oauth_loopback::oauth_loopback_start,
+                oauth_loopback::oauth_loopback_wait,
+                oauth_loopback::oauth_loopback_cancel,
+            ];
             move |invoke| {
                 if Core::has_command(invoke.message.command()) {
                     core_commands::handle(invoke);
                     true
+                } else if oauth_loopback::is_command(invoke.message.command()) {
+                    fork_commands(invoke)
                 } else {
                     desktop_commands(invoke)
                 }

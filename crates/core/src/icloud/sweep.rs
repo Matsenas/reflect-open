@@ -22,7 +22,7 @@ use crate::Core;
 use reflect_graph_io::conflict::copy::{free_conflict_copy_path, utc_stamp};
 use reflect_graph_io::conflict::ladder::{self, ConflictInput};
 use reflect_graph_io::conflict::shadow::{ShadowStore, blob_hash8_of_file, content_hash};
-use reflect_graph_io::conflict::{ConflictSide, Resolution};
+use reflect_graph_io::conflict::{ConflictSide, Resolution, own_writes};
 use reflect_types::{AppError, AppResult, ChangeKind, FileChange, IcloudSweepOutcome, SweepScope};
 
 use super::versions::{
@@ -277,6 +277,10 @@ struct FileResolution {
     merge_pairs: Vec<(String, String)>,
     /// Clear the merge-pair record once the write lands (the loop breaker ran).
     clear_merge_pair: bool,
+    /// Whether the result is content every device converges on, and so the
+    /// new shadow base. False for a self-conflict: the kept file is this
+    /// device's latest local save, which no other device may have seen yet.
+    advances_base: bool,
 }
 
 /// Fold the working file and its unresolved versions through the ladder,
@@ -293,6 +297,24 @@ fn resolve_file(
     let original = fs::read_to_string(&abs)
         .map_err(|err| AppError::io(format!("unreadable conflicted note {rel}: {err}")))?;
     let sides = read_sides(rel, &original, file_modified_ms, versions)?;
+
+    // A conflict this device had with itself (every side is one of its own
+    // recent saves): the current file is the newest save and already holds
+    // the others' content, so keep it as is. The first side is the file.
+    let others: Vec<&str> = sides[1..]
+        .iter()
+        .map(|side| side.content.as_str())
+        .collect();
+    if own_writes::is_self_conflict(&abs, &original, &others) {
+        return Ok(FileResolution {
+            final_content: original,
+            changed: false,
+            merge_pairs: Vec::new(),
+            clear_merge_pair: false,
+            advances_base: false,
+        });
+    }
+
     let base = shadow.base(rel);
     fold_sides(rel, base.as_deref(), &original, sides, shadow, true)
 }
@@ -353,6 +375,7 @@ fn fold_sides(
         final_content: current.content,
         merge_pairs,
         clear_merge_pair,
+        advances_base: true,
     })
 }
 
@@ -417,7 +440,9 @@ fn apply_file_resolution(
     for (first, second) in &resolution.merge_pairs {
         let _ = shadow.record_merge_pair(rel, first, second);
     }
-    if let Err(err) = shadow.record(rel, &resolution.final_content) {
+    if resolution.advances_base
+        && let Err(err) = shadow.record(rel, &resolution.final_content)
+    {
         tracing::warn!(path = rel, ?err, "failed to advance shadow base");
     }
     outcome.auto_resolved += 1;
@@ -1081,6 +1106,41 @@ mod tests {
         assert!(!resolution.changed);
         // Only the finished line remains, with no half-typed copy above it.
         assert_eq!(resolution.final_content, latest);
+    }
+
+    #[test]
+    fn a_self_conflict_keeps_the_latest_save_without_advancing_the_base() {
+        // The device saved twice while the first save was still uploading, and
+        // fixed a typo between the saves. Neither side is a prefix of the
+        // other, so without the ledger's proof the ladder would mix both.
+        let root = graph();
+        let rel = "daily/2026-10-08.md";
+        let abs = root.path().join(rel);
+        let earlier = "# 2026-10-08\n\n- buy mlik\n";
+        let latest = "# 2026-10-08\n\n- buy milk\n";
+        own_writes::record(&abs, earlier);
+        own_writes::record(&abs, latest);
+        write(root.path(), rel, latest);
+        let shadow = ShadowStore::new(root.path());
+        shadow.record(rel, "# 2026-10-08\n").unwrap();
+
+        let resolution = resolve_file(
+            root.path(),
+            rel,
+            2_000,
+            vec![fake_version(root.path(), "self.md", earlier, 1_000)],
+            &shadow,
+        )
+        .unwrap();
+
+        assert!(!resolution.changed);
+        assert!(!resolution.advances_base);
+        assert_eq!(resolution.final_content, latest);
+
+        let mut outcome = IcloudSweepOutcome::default();
+        apply_file_resolution(root.path(), rel, resolution, &shadow, None, &mut outcome);
+        assert_eq!(outcome.auto_resolved, 1);
+        assert_eq!(shadow.base(rel).as_deref(), Some("# 2026-10-08\n"));
     }
 
     #[test]
