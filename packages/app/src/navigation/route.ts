@@ -28,6 +28,8 @@ export const routeSchema = z.discriminatedUnion('kind', [
     pinned: z.literal(true).optional(),
   }),
   z.object({ kind: z.literal('tasks') }),
+  // The fork's week planner over the same tasks (FORK.md).
+  z.object({ kind: z.literal('planner') }),
   // `conversationId` names the conversation the entry shows; `null` (the
   // Chat button, ⌘J) stands for the conversation the chat session has open.
   z.object({ kind: z.literal('chat'), conversationId: z.string().nullable().default(null) }),
@@ -67,7 +69,7 @@ export function routeForAllNotesTab(tab: AllNotesTab): RouteOf<'allNotes'> {
 /**
  * Parses a section that was stored as JSON.
  */
-export const sectionSchema = z.enum(['daily', 'all', 'tasks', 'chat'])
+export const sectionSchema = z.enum(['daily', 'all', 'tasks', 'planner', 'chat'])
 
 /**
  * A top-level area of the app. Every history entry belongs to one section.
@@ -132,6 +134,7 @@ export const ROUTE_META: { readonly [K in Route['kind']]: RouteMeta<RouteOf<K>> 
     parent: today,
     deepLink: () => `${DEEP_LINK_SCHEME}://tasks`,
   },
+  planner: { section: 'planner', scrollSurface: null, parent: today, deepLink: returnNull },
   chat: { section: 'chat', scrollSurface: null, parent: today, deepLink: returnNull },
   settings: {
     section: null,

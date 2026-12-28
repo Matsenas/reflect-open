@@ -19,6 +19,7 @@ export function contextSidebarTarget(route: Route, today: string): ContextSideba
       return { kind: 'note', path: route.path }
     case 'allNotes':
     case 'tasks':
+    case 'planner':
     case 'chat':
     case 'settings':
       return null

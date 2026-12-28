@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import type { GraphInfo } from '@reflect/core'
-import { ListChecks, MessageSquare, SquarePen } from 'lucide-react'
+import { CalendarDays, ListChecks, MessageSquare, SquarePen } from 'lucide-react'
 import { AudioMemoButton } from '@/components/audio-memo/audio-memo-button.tsx'
 import { ShortcutKeys } from '@/components/shortcut-keys.tsx'
 import { Button } from '@/components/ui/button.tsx'
@@ -27,6 +27,7 @@ const NEW_NOTE_BINDING = APP_COMMANDS['note.new'].keybinding
 const TODAY_BINDING = APP_COMMANDS['nav.today'].keybinding
 const ALL_NOTES_BINDING = APP_COMMANDS['nav.allNotes'].keybinding
 const TASKS_BINDING = APP_COMMANDS['nav.tasks'].keybinding
+const PLANNER_BINDING = APP_COMMANDS['nav.planner'].keybinding
 const CHAT_BINDING = APP_COMMANDS['chat.open'].keybinding
 
 /**
@@ -126,6 +127,17 @@ export function Sidebar({ graph }: SidebarProps): ReactElement {
             binding={TASKS_BINDING}
             active={sectionRowsLit && section === 'tasks'}
             onClick={() => commands.run('nav.tasks')}
+          />
+          <SidebarItem
+            icon={
+              <span className={lucideBox}>
+                <CalendarDays aria-hidden strokeWidth={1.75} className="size-4" />
+              </span>
+            }
+            label="Planner"
+            binding={PLANNER_BINDING}
+            active={sectionRowsLit && section === 'planner'}
+            onClick={() => commands.run('nav.planner')}
           />
           <SidebarItem
             icon={

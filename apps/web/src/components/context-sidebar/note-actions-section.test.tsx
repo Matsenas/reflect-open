@@ -43,7 +43,7 @@ function pinnedTitles(): string | null {
   return page.getByTestId('pinned').element().getAttribute('data-titles')
 }
 
-async function renderSection(path: string, showTrash = false, copies = 1) {
+async function renderSection(path: string, showTrash = false, copies = 1, onAddAlias?: () => void) {
   operations = createTestOperationsService()
   const core = createTestCoreServices({
     database: createTestDatabaseService(),
@@ -69,7 +69,7 @@ async function renderSection(path: string, showTrash = false, copies = 1) {
     <>
       {Array.from({ length: copies }, (_, copy) => (
         <div key={copy} data-testid={`copy-${copy}`}>
-          <NoteActionsSection path={path} showTrash={showTrash} />
+          <NoteActionsSection path={path} showTrash={showTrash} onAddAlias={onAddAlias} />
         </div>
       ))}
       <PinnedTitles />
@@ -246,6 +246,23 @@ describe('NoteActionsSection deep-link action', () => {
   it('does not offer Copy deep link in note actions', async () => {
     const view = await renderSection('notes/a.md')
     expect(view.getByRole('button', { name: /Copy deep link/ }).query()).toBeNull()
+  })
+})
+
+describe('NoteActionsSection add-alias action', () => {
+  it('is offered only when the sidebar can show the aliases input', async () => {
+    const view = await renderSection('notes/a.md')
+    await expect.element(view.getByText('Lock note')).toBeInTheDocument()
+    expect(view.getByRole('button', { name: 'Add alias' }).elements()).toHaveLength(0)
+    await view.unmount()
+  })
+
+  it('opens the aliases input on click', async () => {
+    const onAddAlias = vi.fn()
+    const view = await renderSection('notes/a.md', false, 1, onAddAlias)
+    await userEvent.click(view.getByRole('button', { name: 'Add alias' }))
+    expect(onAddAlias).toHaveBeenCalledTimes(1)
+    await view.unmount()
   })
 })
 

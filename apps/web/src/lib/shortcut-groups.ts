@@ -29,7 +29,14 @@ function groupShortcuts() {
       'dev.toggleDevtools',
     ),
     Navigation: [
-      ...commands('nav.today', 'nav.allNotes', 'nav.tasks', 'history.back', 'history.forward'),
+      ...commands(
+        'nav.today',
+        'nav.allNotes',
+        'nav.tasks',
+        'nav.planner',
+        'history.back',
+        'history.forward',
+      ),
       ...take(app, [...app.keys()].filter((id) => id.startsWith('graph.switch')).sort()),
     ],
     Notes: commands(
